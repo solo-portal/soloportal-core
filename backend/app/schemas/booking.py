@@ -13,6 +13,15 @@ class BookingCreate(BaseModel):
     notes: str | None = None
 
 
+class ClientAccountSummary(BaseModel):
+    id: int
+    full_name: str
+    email: str
+    slug: str
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class BookingRead(BaseModel):
     id: int
     slot_id: int
@@ -25,5 +34,6 @@ class BookingRead(BaseModel):
     status: str
     created_at: datetime
     slot: TimeSlotRead | None = None
+    client: ClientAccountSummary | None = None
 
     model_config = ConfigDict(from_attributes=True)

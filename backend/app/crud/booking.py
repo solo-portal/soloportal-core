@@ -21,7 +21,7 @@ def create_booking(
 
     # ۳. کاربر لاگین‌شده نمی‌تواند بازه زمانی تعریف‌شده توسط خودش را رزرو کند
     if client_id is not None and slot.user_id == client_id:
-        return None
+        raise ValueError("SELF_BOOKING")
 
     # ۴. ثبت رزرو (پشتیبانی از رزرو مهمان و کاربر عضو)
     db_booking = Booking(
@@ -81,3 +81,9 @@ def cancel_booking(db: Session, booking: Booking) -> Booking:
     db.commit()
     db.refresh(booking)
     return booking
+
+
+def delete_cancelled_booking(db: Session, booking: Booking) -> None:
+    """حذف فیزیکی یک رزرو لغوشده از تاریخچه."""
+    db.delete(booking)
+    db.commit()
