@@ -6,6 +6,7 @@ from app.core.deps import get_current_user
 from app.crud.booking import (
     cancel_booking,
     create_booking,
+    delete_cancelled_booking,
     get_host_bookings,
     get_user_bookings,
 )
@@ -24,7 +25,15 @@ def book_time_slot(
     current_user: User = Depends(get_current_user),
 ):
     """ثبت رزرو جلسه (فقط برای کاربران احراز هویت شده مجاز است)."""
-    booking = create_booking(db, client_id=current_user.id, booking_in=booking_in)
+    try:
+        booking = create_booking(db, client_id=current_user.id, booking_in=booking_in)
+    except ValueError as exc:
+        if str(exc) == "SELF_BOOKING":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="شما نمی‌توانید نوبت‌های پورتال خودتان را رزرو کنید.",
+            ) from exc
+        raise
     if not booking:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -105,3 +114,35 @@ def delete_booking(
         "booking_id": cancelled.id,
         "status": cancelled.status,
     }
+
+
+@router.delete("/{booking_id}/history", status_code=status.HTTP_200_OK)
+def remove_cancelled_booking_from_history(
+    booking_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """حذف دائمی یک رزرو لغوشده از تاریخچه توسط مراجع یا فریلنسر."""
+    booking = db.get(Booking, booking_id)
+    if not booking:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Booking not found.",
+        )
+
+    is_client = booking.client_id == current_user.id
+    is_host = booking.slot is not None and booking.slot.user_id == current_user.id
+    if not (is_client or is_host):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not enough permissions to delete this booking.",
+        )
+
+    if booking.status != "CANCELLED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only cancelled bookings can be deleted from history.",
+        )
+
+    delete_cancelled_booking(db, booking)
+    return {"message": "Cancelled booking deleted from history.", "booking_id": booking_id}

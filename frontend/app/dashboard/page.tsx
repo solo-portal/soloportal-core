@@ -24,6 +24,7 @@ interface UserProfile {
   slug: string;
   headline?: string | null;
   bio?: string | null;
+  phone_number?: string | null;
 }
 
 interface HostStats {
@@ -47,6 +48,12 @@ interface BookingItem {
   notes?: string;
   host_name?: string;
   host_slug?: string;
+  client?: {
+    id: number;
+    full_name: string;
+    email: string;
+    slug: string;
+  } | null;
   slot?: {
     start_time: string;
     end_time?: string;
@@ -97,6 +104,9 @@ export default function FreelancerDashboardPage() {
   const [profileFullName, setProfileFullName] = useState<string>("");
   const [profileHeadline, setProfileHeadline] = useState<string>("");
   const [profileBio, setProfileBio] = useState<string>("");
+  const [profileSlug, setProfileSlug] = useState<string>("");
+  const [profilePhone, setProfilePhone] = useState<string>("");
+  const [profileEmail, setProfileEmail] = useState<string>("");
   const [isSavingProfile, setIsSavingProfile] = useState<boolean>(false);
   const [profileMessage, setProfileMessage] = useState<string>("");
 
@@ -113,6 +123,17 @@ export default function FreelancerDashboardPage() {
   const [myBookings, setMyBookings] = useState<BookingItem[]>([]);
   const [bookingFilter, setBookingFilter] = useState<"all" | "confirmed" | "cancelled">("all");
   const [selectedBooking, setSelectedBooking] = useState<BookingItem | null>(null);
+  const [bookingToCancel, setBookingToCancel] = useState<{
+    booking: BookingItem;
+    mode: "host" | "client";
+  } | null>(null);
+  const [isCancellingBooking, setIsCancellingBooking] = useState<boolean>(false);
+  const [itemToDelete, setItemToDelete] = useState<
+    | { type: "service"; service: DashboardService }
+    | { type: "slot"; slot: TimeSlotItem }
+    | null
+  >(null);
+  const [isDeletingItem, setIsDeletingItem] = useState<boolean>(false);
 
   // وضعیت‌های مدیریت خدمات
   const [services, setServices] = useState<DashboardService[]>([]);
@@ -172,6 +193,9 @@ export default function FreelancerDashboardPage() {
       setProfileFullName(me.full_name || "");
       setProfileHeadline(me.headline || "");
       setProfileBio(me.bio || "");
+      setProfileSlug(me.slug || "");
+      setProfilePhone(me.phone_number || "");
+      setProfileEmail(me.email || "");
 
       localStorage.setItem(
         "soloportal_demo_user",
@@ -360,16 +384,20 @@ export default function FreelancerDashboardPage() {
           method: "PUT",
           body: JSON.stringify({
             full_name: profileFullName.trim(),
+            slug: profileSlug.trim() ? profileSlug.trim().toLowerCase() : undefined,
             headline: profileHeadline.trim() || null,
             bio: profileBio.trim() || null,
+            phone_number: profilePhone.trim() || null,
           }),
         },
         true
       );
 
       setUserName(updated.full_name || profileFullName.trim());
+      setUserSlug(updated.slug || profileSlug.trim());
       setUserHeadline(updated.headline ?? profileHeadline.trim());
       setUserBio(updated.bio ?? profileBio.trim());
+      setProfileSlug(updated.slug || profileSlug.trim());
 
       const existingRaw = localStorage.getItem("soloportal_demo_user");
       const existing = existingRaw ? JSON.parse(existingRaw) : {};
@@ -378,6 +406,7 @@ export default function FreelancerDashboardPage() {
         JSON.stringify({
           ...existing,
           fullName: updated.full_name || profileFullName.trim(),
+          slug: updated.slug || profileSlug.trim(),
           headline: updated.headline ?? profileHeadline.trim(),
           bio: updated.bio ?? profileBio.trim(),
         })
@@ -420,6 +449,57 @@ export default function FreelancerDashboardPage() {
       );
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : "خطا در لغو نوبت");
+    }
+  };
+
+  const handleConfirmCancelBooking = async () => {
+    if (!bookingToCancel) return;
+    setIsCancellingBooking(true);
+    try {
+      if (bookingToCancel.mode === "host") {
+        await handleCancelBooking(bookingToCancel.booking.id);
+      } else {
+        await handleCancelMyBooking(bookingToCancel.booking.id);
+      }
+      setBookingToCancel(null);
+    } finally {
+      setIsCancellingBooking(false);
+    }
+  };
+
+  const handleDeleteMyBookingHistory = async (bookingId: number) => {
+    try {
+      await apiRequest(`/bookings/${bookingId}/history`, { method: "DELETE" }, true);
+      setMyBookings((prev) => prev.filter((item) => item.id !== bookingId));
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "خطا در حذف رزرو از تاریخچه");
+    }
+  };
+
+  const handleDeleteHostBookingHistory = async (bookingId: number) => {
+    try {
+      await apiRequest(`/bookings/${bookingId}/history`, { method: "DELETE" }, true);
+      setBookings((prev) => prev.filter((item) => item.id !== bookingId));
+      if (selectedBooking && selectedBooking.id === bookingId) {
+        setSelectedBooking(null);
+      }
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "خطا در حذف رزرو از تاریخچه");
+    }
+  };
+
+  const handleConfirmDeleteItem = async () => {
+    if (!itemToDelete) return;
+    setIsDeletingItem(true);
+    try {
+      if (itemToDelete.type === "service") {
+        await handleDeleteService(itemToDelete.service.id);
+      } else {
+        await handleDeleteSlot(itemToDelete.slot.id);
+      }
+      setItemToDelete(null);
+    } finally {
+      setIsDeletingItem(false);
     }
   };
 
@@ -637,10 +717,10 @@ export default function FreelancerDashboardPage() {
             </button>
 
             <a
-              href={`/book/${userSlug}`}
+              href="/book"
               className="text-xs font-bold px-4 py-2 rounded-xl bg-[#1D8B94] hover:bg-[#4FB8B4] text-white shadow-sm transition"
             >
-              مشاهده صفحه رزرو
+              صفحه رزرو متخصصان
             </a>
 
             <button
@@ -832,7 +912,7 @@ export default function FreelancerDashboardPage() {
                 <span className="text-emerald-400 font-bold">● فعال</span>
               </div>
               <a
-                href={`/book/${userSlug}`}
+                href={`/book/${userSlug}?preview=1`}
                 className="block text-center w-full py-2 rounded-xl text-xs font-bold bg-[#1D8B94]/20 hover:bg-[#1D8B94] text-[#98D8D0] hover:text-white border border-[#4FB8B4]/30 transition"
               >
                 مشاهده صفحه رزرو من
@@ -1115,13 +1195,21 @@ export default function FreelancerDashboardPage() {
                               >
                                 جزئیات
                               </button>
-                              {b.status === "confirmed" && (
+                              {b.status === "confirmed" ? (
                                 <button
                                   type="button"
-                                  onClick={() => handleCancelBooking(b.id)}
+                                  onClick={() => setBookingToCancel({ booking: b, mode: "host" })}
                                   className="px-2.5 py-1.5 rounded-xl text-xs bg-rose-500/15 hover:bg-rose-500 text-rose-300 hover:text-white cursor-pointer transition shrink-0"
                                 >
                                   لغو نوبت
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteHostBookingHistory(b.id)}
+                                  className="px-2.5 py-1.5 rounded-xl text-xs bg-white/10 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/25 cursor-pointer transition shrink-0"
+                                >
+                                  حذف از تاریخچه
                                 </button>
                               )}
                             </div>
@@ -1239,13 +1327,19 @@ export default function FreelancerDashboardPage() {
                             {b.status === "confirmed" ? (
                               <button
                                 type="button"
-                                onClick={() => handleCancelMyBooking(b.id)}
+                                onClick={() => setBookingToCancel({ booking: b, mode: "client" })}
                                 className="px-3 py-1.5 rounded-xl text-xs bg-rose-500/15 hover:bg-rose-500 text-rose-300 hover:text-white cursor-pointer transition"
                               >
                                 لغو نوبت
                               </button>
                             ) : (
-                              <span className="text-xs opacity-50">لغو شده</span>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteMyBookingHistory(b.id)}
+                                className="px-3 py-1.5 rounded-xl text-xs bg-white/10 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/25 cursor-pointer transition"
+                              >
+                                حذف از تاریخچه
+                              </button>
                             )}
                           </td>
                         </tr>
@@ -1429,7 +1523,7 @@ export default function FreelancerDashboardPage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleDeleteService(srv.id)}
+                            onClick={() => setItemToDelete({ type: "service", service: srv })}
                             className="text-xs px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500 text-rose-400 hover:text-white cursor-pointer transition"
                           >
                             حذف
@@ -1605,7 +1699,7 @@ export default function FreelancerDashboardPage() {
                             {!slot.is_booked && (
                               <button
                                 type="button"
-                                onClick={() => handleDeleteSlot(slot.id)}
+                                onClick={() => setItemToDelete({ type: "slot", slot })}
                                 className="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500 text-rose-400 hover:text-white cursor-pointer transition"
                               >
                                 حذف
@@ -1621,96 +1715,367 @@ export default function FreelancerDashboardPage() {
             </div>
           )}
 
-          {/* تب ۵: ویرایش پروفایل و عنوان تخصصی (تسک ۴) */}
-          {activeTab === "profile" && (
-            <div
-              className={
-                isDark
-                  ? "p-6 rounded-3xl border bg-[#04222B]/75 border-white/15 space-y-6 text-right shadow-xl"
-                  : "p-6 rounded-3xl border bg-white/90 border-white space-y-6 text-right shadow-md"
-              }
-            >
-              <div>
-                <h1 className={isDark ? "text-xl font-extrabold text-white" : "text-xl font-extrabold text-[#04222B]"}>
-                  پروفایل و عنوان تخصصی
-                </h1>
-                <p className="text-xs opacity-75 mt-1">
-                  این اطلاعات در کارت‌های صفحه جستجوی متخصصان (/book) و بالای صفحه رزرو اختصاصی شما نمایش داده می‌شود
-                </p>
-              </div>
+          {/* تب ۵: ویرایش پروفایل و عنوان تخصصی */}
+          {activeTab === "profile" && (() => {
+            const completionChecks = [
+              Boolean(profileFullName.trim()),
+              Boolean(profileHeadline.trim()),
+              Boolean(profileBio.trim()),
+              Boolean(profilePhone.trim()),
+              services.length > 0,
+            ];
+            const completionPercent = Math.round(
+              (completionChecks.filter(Boolean).length / completionChecks.length) * 100
+            );
+            const headlineSuggestions = [
+              "مشاور کسب‌وکار و استراتژی",
+              "مدرس و منتور تخصصی",
+              "توسعه‌دهنده و معمار نرم‌افزار",
+              "طراح محصول و UI/UX",
+              "مشاور تحصیلی و کنکور",
+              "روان‌شناس و مشاور فردی",
+            ];
 
-              <form onSubmit={handleSaveProfile} className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold mb-1.5">
-                      نام و نام خانوادگی *
-                    </label>
-                    <input
-                      type="text"
-                      value={profileFullName}
-                      onChange={(e) => setProfileFullName(e.target.value)}
-                      placeholder="مثلاً: شقایق خوبکار"
-                      className={
-                        isDark
-                          ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
-                          : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
-                      }
-                    />
+            return (
+              <div className="space-y-6 text-right">
+                {/* بنر بالای پروفایل + نوار پیشرفت تکمیل پروفایل */}
+                <div
+                  className={
+                    isDark
+                      ? "p-6 rounded-3xl border bg-[#04222B]/75 border-white/15 shadow-xl space-y-5"
+                      : "p-6 rounded-3xl border bg-white/90 border-white shadow-md space-y-5"
+                  }
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="flex items-center gap-4">
+                      <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[#1D8B94] to-[#4FB8B4] text-white font-extrabold text-2xl flex items-center justify-center shadow-lg shrink-0">
+                        {(profileFullName || userName || "ک").charAt(0)}
+                      </div>
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h1
+                            className={
+                              isDark
+                                ? "text-xl font-extrabold text-white"
+                                : "text-xl font-extrabold text-[#04222B]"
+                            }
+                          >
+                            {profileFullName || userName || "پروفایل متخصص"}
+                          </h1>
+                          <span className="text-[11px] px-2.5 py-0.5 rounded-full font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-400/25">
+                            ✓ پورتال فعال
+                          </span>
+                        </div>
+                        <p className={isDark ? "text-xs text-[#98D8D0] mt-1" : "text-xs text-[#1D8B94] mt-1"}>
+                          {profileHeadline || "عنوان تخصصی خود را وارد کنید تا در صفحه متخصصان نمایش داده شود"}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCopyPortalLink}
+                        className={
+                          isDark
+                            ? "px-3.5 py-2 rounded-xl text-xs font-semibold border border-white/15 bg-white/5 hover:bg-white/10 text-[#E2F4F0] cursor-pointer transition"
+                            : "px-3.5 py-2 rounded-xl text-xs font-semibold border border-[#1D8B94]/25 bg-[#F2F8F6] hover:bg-[#E2F4F0] text-[#04222B] cursor-pointer transition"
+                        }
+                      >
+                        {copiedLink ? "✓ لینک کپی شد" : "کپی لینک پروفایل"}
+                      </button>
+                      <a
+                        href={`/book/${profileSlug || userSlug}?preview=1`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] text-white transition"
+                      >
+                        مشاهده صفحه عمومی ↗
+                      </a>
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-semibold mb-1.5">
-                      عنوان تخصصی (Headline)
-                    </label>
-                    <input
-                      type="text"
-                      value={profileHeadline}
-                      onChange={(e) => setProfileHeadline(e.target.value)}
-                      placeholder="مثلاً: مشاور تحصیلی و برنامه‌ریزی کنکور"
-                      className={
-                        isDark
-                          ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
-                          : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
-                      }
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold mb-1.5">
-                    درباره من / معرفی کوتاه (Bio)
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={profileBio}
-                    onChange={(e) => setProfileBio(e.target.value)}
-                    placeholder="سوابق، حوزه‌های مشاوره و توضیحاتی که مراجعان قبل از رزرو بهتر است بدانند..."
+                  {/* نوار پیشرفت تکمیل پروفایل */}
+                  <div
                     className={
                       isDark
-                        ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
-                        : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
+                        ? "p-4 rounded-2xl bg-white/5 border border-white/10 space-y-2"
+                        : "p-4 rounded-2xl bg-[#F2F8F6] border border-[#98D8D0]/40 space-y-2"
                     }
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                  {profileMessage ? (
-                    <span className="text-xs text-emerald-400 font-semibold">{profileMessage}</span>
-                  ) : (
-                    <span></span>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={isSavingProfile}
-                    className="px-6 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] disabled:opacity-60 text-white shadow-md cursor-pointer transition"
                   >
-                    {isSavingProfile ? "در حال ذخیره..." : "ذخیره تغییرات پروفایل ✓"}
-                  </button>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold">میزان تکمیل پروفایل حرفه‌ای</span>
+                      <span className="font-bold text-[#4FB8B4]">
+                        {formatPersianNumber(completionPercent)}٪
+                      </span>
+                    </div>
+                    <div className={isDark ? "w-full h-2 rounded-full bg-white/10 overflow-hidden" : "w-full h-2 rounded-full bg-[#98D8D0]/30 overflow-hidden"}>
+                      <div
+                        className="h-full rounded-full bg-gradient-to-l from-[#1D8B94] to-[#4FB8B4] transition-all duration-300"
+                        style={{ width: `${completionPercent}%` }}
+                      />
+                    </div>
+                    <p className="text-[11px] opacity-70">
+                      پروفایل‌های کامل‌تر در صفحه جستجوی متخصصان اعتماد بیشتری برای مراجعان ایجاد می‌کنند.
+                    </p>
+                  </div>
                 </div>
-              </form>
-            </div>
-          )}
+
+                {/* فرم ویرایش + پیش‌نمایش زنده کارت */}
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+                  <form
+                    onSubmit={handleSaveProfile}
+                    className={
+                      isDark
+                        ? "lg:col-span-2 p-6 rounded-3xl border bg-[#04222B]/75 border-white/15 space-y-5 shadow-xl"
+                        : "lg:col-span-2 p-6 rounded-3xl border bg-white/90 border-white space-y-5 shadow-md"
+                    }
+                  >
+                    <div className="border-b pb-3 border-current/10">
+                      <h2 className="text-base font-bold">اطلاعات هویتی و تخصصی</h2>
+                      <p className="text-xs opacity-70 mt-0.5">
+                        تغییرات پس از ذخیره در صفحه عمومی رزرو و جستجوی متخصصان اعمال می‌شود.
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold mb-1.5">
+                          نام و نام خانوادگی *
+                        </label>
+                        <input
+                          type="text"
+                          value={profileFullName}
+                          onChange={(e) => setProfileFullName(e.target.value)}
+                          placeholder="مثلاً: شقایق خوبکار"
+                          className={
+                            isDark
+                              ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
+                              : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
+                          }
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold mb-1.5">
+                          آدرس اختصاصی پورتال (Slug)
+                        </label>
+                        <div className="flex items-center" dir="ltr">
+                          <span
+                            className={
+                              isDark
+                                ? "px-3 py-2.5 rounded-l-xl border border-r-0 bg-white/10 border-white/15 text-xs text-[#98D8D0]"
+                                : "px-3 py-2.5 rounded-l-xl border border-r-0 bg-[#E2F4F0] border-[#98D8D0] text-xs text-[#1D8B94]"
+                            }
+                          >
+                            /book/
+                          </span>
+                          <input
+                            type="text"
+                            value={profileSlug}
+                            onChange={(e) => setProfileSlug(e.target.value)}
+                            placeholder="your-name"
+                            className={
+                              isDark
+                                ? "w-full px-3 py-2.5 rounded-r-xl border bg-white/5 border-white/15 text-xs sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
+                                : "w-full px-3 py-2.5 rounded-r-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
+                            }
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold mb-1.5">
+                        عنوان تخصصی (Headline)
+                      </label>
+                      <input
+                        type="text"
+                        value={profileHeadline}
+                        onChange={(e) => setProfileHeadline(e.target.value)}
+                        placeholder="مثلاً: مشاور تحصیلی و برنامه‌ریزی کنکور"
+                        className={
+                          isDark
+                            ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
+                            : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
+                        }
+                      />
+                      <div className="flex flex-wrap gap-1.5 mt-2">
+                        {headlineSuggestions.map((tag) => (
+                          <button
+                            key={tag}
+                            type="button"
+                            onClick={() => setProfileHeadline(tag)}
+                            className={
+                              isDark
+                                ? "text-[11px] px-2.5 py-1 rounded-full bg-white/5 hover:bg-[#1D8B94]/30 border border-white/10 text-[#98D8D0] cursor-pointer transition"
+                                : "text-[11px] px-2.5 py-1 rounded-full bg-[#E2F4F0] hover:bg-[#1D8B94]/15 border border-[#98D8D0]/50 text-[#1D8B94] cursor-pointer transition"
+                            }
+                          >
+                            + {tag}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold mb-1.5">
+                          شماره تماس کاری
+                        </label>
+                        <input
+                          type="tel"
+                          dir="ltr"
+                          value={profilePhone}
+                          onChange={(e) => setProfilePhone(e.target.value)}
+                          placeholder="09123456789"
+                          className={
+                            isDark
+                              ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs sm:text-sm text-white text-left focus:outline-none focus:border-[#4FB8B4]"
+                              : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs sm:text-sm text-[#04222B] text-left focus:outline-none focus:border-[#1D8B94]"
+                          }
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold mb-1.5">
+                          ایمیل حساب کاربری (تاییدشده)
+                        </label>
+                        <input
+                          type="email"
+                          dir="ltr"
+                          readOnly
+                          value={profileEmail}
+                          className={
+                            isDark
+                              ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/10 text-xs sm:text-sm text-white/60 text-left cursor-not-allowed"
+                              : "w-full px-4 py-2.5 rounded-xl border bg-[#E2F4F0]/60 border-[#98D8D0]/50 text-xs sm:text-sm text-[#04222B]/65 text-left cursor-not-allowed"
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="block text-xs font-semibold">
+                          درباره من / سوابق و معرفی تخصصی (Bio)
+                        </label>
+                        <span className="text-[11px] opacity-60">
+                          {formatPersianNumber(profileBio.length)} کاراکتر
+                        </span>
+                      </div>
+                      <textarea
+                        rows={4}
+                        value={profileBio}
+                        onChange={(e) => setProfileBio(e.target.value)}
+                        placeholder="سوابق، مدارک، حوزه‌های تخصصی و توضیحاتی که مراجعان قبل از رزرو بهتر است بدانند..."
+                        className={
+                          isDark
+                            ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
+                            : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
+                        }
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                      {profileMessage ? (
+                        <span className="text-xs text-emerald-400 font-semibold">{profileMessage}</span>
+                      ) : (
+                        <span></span>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={isSavingProfile}
+                        className="px-6 py-2.5 rounded-xl text-xs sm:text-sm font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] disabled:opacity-60 text-white shadow-md cursor-pointer transition"
+                      >
+                        {isSavingProfile ? "در حال ذخیره..." : "ذخیره تغییرات پروفایل ✓"}
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* پیش‌نمایش زنده کارت در صفحه متخصصان */}
+                  <div
+                    className={
+                      isDark
+                        ? "p-5 rounded-3xl border bg-[#04222B]/75 border-white/15 space-y-4 shadow-xl"
+                        : "p-5 rounded-3xl border bg-white/90 border-white space-y-4 shadow-md"
+                    }
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold opacity-80">پیش‌نمایش زنده کارت شما</span>
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#1D8B94]/20 text-[#4FB8B4]">
+                        نمای /book
+                      </span>
+                    </div>
+
+                    <div
+                      className={
+                        isDark
+                          ? "p-4 rounded-2xl border bg-white/5 border-white/10 space-y-3"
+                          : "p-4 rounded-2xl border bg-[#F2F8F6] border-[#98D8D0]/50 space-y-3"
+                      }
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="w-12 h-12 rounded-2xl bg-[#1D8B94] text-white font-bold text-lg flex items-center justify-center shrink-0">
+                          {(profileFullName || userName || "ک").charAt(0)}
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="font-bold text-sm truncate">
+                            {profileFullName || userName || "نام شما"}
+                          </h3>
+                          <p className={isDark ? "text-[11px] text-[#98D8D0] truncate" : "text-[11px] text-[#1D8B94] truncate"}>
+                            {profileHeadline || "عنوان تخصصی شما"}
+                          </p>
+                        </div>
+                      </div>
+
+                      <p className="text-xs opacity-75 leading-relaxed line-clamp-3">
+                        {profileBio ||
+                          "متن معرفی کوتاه شما در این بخش نمایش داده می‌شود تا مراجعان قبل از رزرو با تخصص شما آشنا شوند."}
+                      </p>
+
+                      <div className="grid grid-cols-2 gap-2 pt-1 text-center">
+                        <div
+                          className={
+                            isDark
+                              ? "p-2 rounded-xl bg-white/5 text-[11px]"
+                              : "p-2 rounded-xl bg-white text-[11px]"
+                          }
+                        >
+                          <div className="font-bold text-[#4FB8B4]">
+                            {formatPersianNumber(services.length)}
+                          </div>
+                          <div className="opacity-70">خدمت فعال</div>
+                        </div>
+                        <div
+                          className={
+                            isDark
+                              ? "p-2 rounded-xl bg-white/5 text-[11px]"
+                              : "p-2 rounded-xl bg-white text-[11px]"
+                          }
+                        >
+                          <div className="font-bold text-[#4FB8B4]">
+                            {formatPersianNumber(stats.active_clients)}
+                          </div>
+                          <div className="opacity-70">مراجع فعال</div>
+                        </div>
+                      </div>
+
+                      <div className="pt-1">
+                        <a
+                          href={`/book/${profileSlug || userSlug}?preview=1`}
+                          className="block w-full text-center py-2 rounded-xl text-xs font-bold bg-[#1D8B94] text-white hover:bg-[#4FB8B4] transition"
+                        >
+                          مشاهده و رزرو نوبت (پیش‌نمایش)
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </main>
       </div>
 
@@ -1752,6 +2117,14 @@ export default function FreelancerDashboardPage() {
                 <span className="opacity-70">ایمیل:</span>
                 <strong dir="ltr">{selectedBooking.client_email}</strong>
               </div>
+              {selectedBooking.client && (
+                <div className="flex justify-between gap-2">
+                  <span className="opacity-70">ثبت‌شده توسط اکانت:</span>
+                  <strong className="text-left">
+                    {selectedBooking.client.full_name} ({selectedBooking.client.email})
+                  </strong>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="opacity-70">خدمت:</span>
                 <strong>{getServiceTitleById(selectedBooking.service_id, selectedBooking.service_title)}</strong>
@@ -1780,7 +2153,7 @@ export default function FreelancerDashboardPage() {
               {selectedBooking.status === "confirmed" && (
                 <button
                   type="button"
-                  onClick={() => handleCancelBooking(selectedBooking.id)}
+                  onClick={() => setBookingToCancel({ booking: selectedBooking, mode: "host" })}
                   className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-500 text-white cursor-pointer"
                 >
                   لغو این رزرو
@@ -1792,6 +2165,194 @@ export default function FreelancerDashboardPage() {
                 className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#1D8B94] text-white cursor-pointer"
               >
                 بستن
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* مودال تایید لغو نوبت */}
+      {bookingToCancel && (
+        <div
+          onClick={() => !isCancellingBooking && setBookingToCancel(null)}
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={
+              isDark
+                ? "max-w-md w-full p-6 rounded-3xl border bg-[#04222B] border-white/20 space-y-4 shadow-2xl text-right"
+                : "max-w-md w-full p-6 rounded-3xl border bg-white border-[#98D8D0] space-y-4 shadow-2xl text-right"
+            }
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-rose-500/15 text-rose-400 flex items-center justify-center shrink-0">
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+                </svg>
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-rose-400">تایید لغو نوبت</h3>
+                <p className="text-xs opacity-75">آیا از لغو این نوبت اطمینان دارید؟</p>
+              </div>
+            </div>
+
+            <div
+              className={
+                isDark
+                  ? "p-3.5 rounded-2xl bg-white/5 border border-white/10 text-xs space-y-1.5"
+                  : "p-3.5 rounded-2xl bg-[#F2F8F6] border border-[#98D8D0]/40 text-xs space-y-1.5"
+              }
+            >
+              <div className="flex justify-between">
+                <span className="opacity-70">خدمت:</span>
+                <strong>
+                  {getServiceTitleById(
+                    bookingToCancel.booking.service_id,
+                    bookingToCancel.booking.service_title
+                  )}
+                </strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="opacity-70">زمان جلسه:</span>
+                <strong>{formatDateTime(bookingToCancel.booking.start_time)}</strong>
+              </div>
+              {bookingToCancel.mode === "client" && bookingToCancel.booking.host_name && (
+                <div className="flex justify-between">
+                  <span className="opacity-70">مشاور:</span>
+                  <strong>{bookingToCancel.booking.host_name}</strong>
+                </div>
+              )}
+              {bookingToCancel.mode === "host" && (
+                <div className="flex justify-between">
+                  <span className="opacity-70">مراجع:</span>
+                  <strong>{bookingToCancel.booking.client_name}</strong>
+                </div>
+              )}
+            </div>
+
+            <p className="text-[11px] opacity-75 leading-relaxed">
+              با تایید لغو، وضعیت این نوبت به «لغو شده» تغییر می‌کند و زمان آن دوباره برای رزرو آزاد خواهد شد.
+            </p>
+
+            <div className="pt-2 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={isCancellingBooking}
+                onClick={() => setBookingToCancel(null)}
+                className={
+                  isDark
+                    ? "px-4 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/15 text-[#E2F4F0] cursor-pointer transition"
+                    : "px-4 py-2 rounded-xl text-xs font-semibold bg-[#E2F4F0] hover:bg-[#98D8D0]/40 text-[#04222B] cursor-pointer transition"
+                }
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                disabled={isCancellingBooking}
+                onClick={handleConfirmCancelBooking}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-500 hover:bg-rose-600 disabled:opacity-60 text-white cursor-pointer transition"
+              >
+                {isCancellingBooking ? "در حال لغو..." : "بله، لغو شود"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* مودال تایید حذف خدمت یا بازه زمانی */}
+      {itemToDelete && (
+        <div
+          onClick={() => !isDeletingItem && setItemToDelete(null)}
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={
+              isDark
+                ? "max-w-md w-full p-6 rounded-3xl border bg-[#04222B] border-white/20 space-y-4 shadow-2xl text-right"
+                : "max-w-md w-full p-6 rounded-3xl border bg-white border-[#98D8D0] space-y-4 shadow-2xl text-right"
+            }
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-rose-500/15 text-rose-400 flex items-center justify-center shrink-0">
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+                </svg>
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-rose-400">
+                  {itemToDelete.type === "service" ? "تایید حذف خدمت" : "تایید حذف بازه زمانی"}
+                </h3>
+                <p className="text-xs opacity-75">
+                  {itemToDelete.type === "service"
+                    ? "آیا از حذف این خدمت اطمینان دارید؟"
+                    : "آیا از حذف این بازه زمانی اطمینان دارید؟"}
+                </p>
+              </div>
+            </div>
+
+            <div
+              className={
+                isDark
+                  ? "p-3.5 rounded-2xl bg-white/5 border border-white/10 text-xs space-y-1.5"
+                  : "p-3.5 rounded-2xl bg-[#F2F8F6] border border-[#98D8D0]/40 text-xs space-y-1.5"
+              }
+            >
+              {itemToDelete.type === "service" ? (
+                <>
+                  <div className="flex justify-between">
+                    <span className="opacity-70">عنوان خدمت:</span>
+                    <strong>{itemToDelete.service.title}</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="opacity-70">مدت و تعرفه:</span>
+                    <strong>
+                      {formatPersianNumber(itemToDelete.service.duration_minutes)} دقیقه •{" "}
+                      {formatPrice(itemToDelete.service.price)}
+                    </strong>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex justify-between">
+                    <span className="opacity-70">خدمت:</span>
+                    <strong>
+                      {getServiceTitleById(
+                        itemToDelete.slot.service_id,
+                        itemToDelete.slot.service?.title
+                      )}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="opacity-70">زمان:</span>
+                    <strong>{formatDateTime(itemToDelete.slot.start_time)}</strong>
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="pt-2 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={isDeletingItem}
+                onClick={() => setItemToDelete(null)}
+                className={
+                  isDark
+                    ? "px-4 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/15 text-[#E2F4F0] cursor-pointer transition"
+                    : "px-4 py-2 rounded-xl text-xs font-semibold bg-[#E2F4F0] hover:bg-[#98D8D0]/40 text-[#04222B] cursor-pointer transition"
+                }
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingItem}
+                onClick={handleConfirmDeleteItem}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-500 hover:bg-rose-600 disabled:opacity-60 text-white cursor-pointer transition"
+              >
+                {isDeletingItem ? "در حال حذف..." : "بله، حذف شود"}
               </button>
             </div>
           </div>

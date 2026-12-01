@@ -40,7 +40,7 @@ def test_booking_auth_conflict_and_soft_cancel_history(client, two_users):
 
     # ۲. خود فریلنسر نمی‌تواند اسلات خودش را رزرو کند
     self_book = client.post("/api/v1/bookings", json=payload, headers=host_h)
-    assert self_book.status_code == 409
+    assert self_book.status_code == 400
 
     # ۳. رزرو موفق توسط مراجع احراز هویت شده
     b1 = client.post("/api/v1/bookings", json=payload, headers=client_h)
@@ -77,3 +77,13 @@ def test_booking_auth_conflict_and_soft_cancel_history(client, two_users):
     statuses = {item["id"]: item["status"] for item in history}
     assert statuses.get(b1_id) == "CANCELLED"
     assert statuses.get(b2_id) == "CONFIRMED"
+
+    # رزرو تاییدشده قابل حذف از تاریخچه نیست، اما رزرو لغوشده پاک می‌شود
+    del_confirmed = client.delete(f"/api/v1/bookings/{b2_id}/history", headers=client_h)
+    assert del_confirmed.status_code == 400
+
+    del_cancelled = client.delete(f"/api/v1/bookings/{b1_id}/history", headers=client_h)
+    assert del_cancelled.status_code == 200
+
+    mine_after = client.get("/api/v1/bookings/mine", headers=client_h).json()
+    assert all(item["id"] != b1_id for item in mine_after)
