@@ -422,33 +422,82 @@ export default function FreelancerDashboardPage() {
 
   const handleCancelBooking = async (bookingId: number) => {
     try {
-      await apiRequest(`/bookings/${bookingId}`, { method: "DELETE" }, true);
+      const res = await apiRequest<{ status?: string }>(
+        `/bookings/${bookingId}`,
+        { method: "DELETE" },
+        true
+      );
+      const nextStatus = (res.status || "cancel_pending_client").toLowerCase();
       setBookings((prev) =>
-        prev.map((item) => (item.id === bookingId ? { ...item, status: "cancelled" } : item))
+        prev.map((item) => (item.id === bookingId ? { ...item, status: nextStatus } : item))
       );
       if (selectedBooking && selectedBooking.id === bookingId) {
-        setSelectedBooking({ ...selectedBooking, status: "cancelled" });
+        setSelectedBooking({ ...selectedBooking, status: nextStatus });
       }
-      // به‌روزرسانی آمار
-      const updatedStats = await apiRequest<HostStats>(
-        "/bookings/host/stats",
-        { method: "GET" },
-        true
-      ).catch(() => stats);
-      setStats(updatedStats);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "خطا در لغو نوبت");
+      alert(err instanceof Error ? err.message : "خطا در ثبت درخواست لغو");
     }
   };
 
   const handleCancelMyBooking = async (bookingId: number) => {
     try {
-      await apiRequest(`/bookings/${bookingId}`, { method: "DELETE" }, true);
+      const res = await apiRequest<{ status?: string }>(
+        `/bookings/${bookingId}`,
+        { method: "DELETE" },
+        true
+      );
+      const nextStatus = (res.status || "cancel_pending_host").toLowerCase();
       setMyBookings((prev) =>
-        prev.map((item) => (item.id === bookingId ? { ...item, status: "cancelled" } : item))
+        prev.map((item) => (item.id === bookingId ? { ...item, status: nextStatus } : item))
       );
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "خطا در لغو نوبت");
+      alert(err instanceof Error ? err.message : "خطا در ثبت درخواست لغو");
+    }
+  };
+
+  const handleApproveCancel = async (bookingId: number, mode: "host" | "client") => {
+    try {
+      await apiRequest(`/bookings/${bookingId}/cancel/approve`, { method: "POST" }, true);
+      if (mode === "host") {
+        setBookings((prev) =>
+          prev.map((item) => (item.id === bookingId ? { ...item, status: "cancelled" } : item))
+        );
+        if (selectedBooking && selectedBooking.id === bookingId) {
+          setSelectedBooking({ ...selectedBooking, status: "cancelled" });
+        }
+        const updatedStats = await apiRequest<HostStats>(
+          "/bookings/host/stats",
+          { method: "GET" },
+          true
+        ).catch(() => stats);
+        setStats(updatedStats);
+      } else {
+        setMyBookings((prev) =>
+          prev.map((item) => (item.id === bookingId ? { ...item, status: "cancelled" } : item))
+        );
+      }
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "خطا در تایید لغو نوبت");
+    }
+  };
+
+  const handleWithdrawCancel = async (bookingId: number, mode: "host" | "client") => {
+    try {
+      await apiRequest(`/bookings/${bookingId}/cancel/withdraw`, { method: "POST" }, true);
+      if (mode === "host") {
+        setBookings((prev) =>
+          prev.map((item) => (item.id === bookingId ? { ...item, status: "confirmed" } : item))
+        );
+        if (selectedBooking && selectedBooking.id === bookingId) {
+          setSelectedBooking({ ...selectedBooking, status: "confirmed" });
+        }
+      } else {
+        setMyBookings((prev) =>
+          prev.map((item) => (item.id === bookingId ? { ...item, status: "confirmed" } : item))
+        );
+      }
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "خطا در بازگشت از درخواست لغو");
     }
   };
 
@@ -644,10 +693,37 @@ export default function FreelancerDashboardPage() {
 
   const filteredBookings = bookings.filter((b) => {
     if (bookingFilter === "all") return true;
+    if (bookingFilter === "confirmed") {
+      return b.status === "confirmed" || b.status.startsWith("cancel_pending_");
+    }
     return b.status === bookingFilter;
   });
 
-  const confirmedCount = bookings.filter((b) => b.status === "confirmed").length;
+  const confirmedCount = bookings.filter(
+    (b) => b.status === "confirmed" || b.status.startsWith("cancel_pending_")
+  ).length;
+
+  const renderBookingStatusBadge = (status: string) => {
+    if (status === "confirmed") {
+      return (
+        <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400">
+          تایید شده
+        </span>
+      );
+    }
+    if (status === "cancel_pending_host" || status === "cancel_pending_client") {
+      return (
+        <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-400">
+          در انتظار تایید لغو
+        </span>
+      );
+    }
+    return (
+      <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-500/15 text-rose-400">
+        لغو شده
+      </span>
+    );
+  };
 
   if (!isMounted) {
     return <div className="min-h-screen bg-[#04222B]" />;
@@ -1053,15 +1129,7 @@ export default function FreelancerDashboardPage() {
                               {formatDateTime(b.start_time)}
                             </td>
                             <td className="py-3.5 px-2 truncate">
-                              {b.status === "confirmed" ? (
-                                <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400">
-                                  تایید شده
-                                </span>
-                              ) : (
-                                <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-500/15 text-rose-400">
-                                  لغو شده
-                                </span>
-                              )}
+                              {renderBookingStatusBadge(b.status)}
                             </td>
                             <td className="py-3.5 px-2 truncate">
                               <button
@@ -1176,18 +1244,10 @@ export default function FreelancerDashboardPage() {
                             {formatDateTime(b.start_time)}
                           </td>
                           <td className="py-3.5 px-2 truncate">
-                            {b.status === "confirmed" ? (
-                              <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400">
-                                تایید شده
-                              </span>
-                            ) : (
-                              <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-500/15 text-rose-400">
-                                لغو شده
-                              </span>
-                            )}
+                            {renderBookingStatusBadge(b.status)}
                           </td>
                           <td className="py-3.5 px-2">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               <button
                                 type="button"
                                 onClick={() => setSelectedBooking(b)}
@@ -1201,8 +1261,33 @@ export default function FreelancerDashboardPage() {
                                   onClick={() => setBookingToCancel({ booking: b, mode: "host" })}
                                   className="px-2.5 py-1.5 rounded-xl text-xs bg-rose-500/15 hover:bg-rose-500 text-rose-300 hover:text-white cursor-pointer transition shrink-0"
                                 >
-                                  لغو نوبت
+                                  درخواست لغو
                                 </button>
+                              ) : b.status === "cancel_pending_client" ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleWithdrawCancel(b.id, "host")}
+                                  className="px-2.5 py-1.5 rounded-xl text-xs bg-amber-500/15 hover:bg-amber-500 text-amber-300 hover:text-white cursor-pointer transition shrink-0"
+                                >
+                                  انصراف از لغو
+                                </button>
+                              ) : b.status === "cancel_pending_host" ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApproveCancel(b.id, "host")}
+                                    className="px-2.5 py-1.5 rounded-xl text-xs bg-rose-500/15 hover:bg-rose-500 text-rose-300 hover:text-white cursor-pointer transition shrink-0"
+                                  >
+                                    تایید لغو
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleWithdrawCancel(b.id, "host")}
+                                    className="px-2.5 py-1.5 rounded-xl text-xs bg-emerald-500/15 hover:bg-emerald-500 text-emerald-300 hover:text-white cursor-pointer transition shrink-0"
+                                  >
+                                    رد لغو
+                                  </button>
+                                </>
                               ) : (
                                 <button
                                   type="button"
@@ -1313,34 +1398,53 @@ export default function FreelancerDashboardPage() {
                             {formatDateTime(b.start_time)}
                           </td>
                           <td className="py-3.5 px-2 truncate">
-                            {b.status === "confirmed" ? (
-                              <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400">
-                                تایید شده
-                              </span>
-                            ) : (
-                              <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-500/15 text-rose-400">
-                                لغو شده
-                              </span>
-                            )}
+                            {renderBookingStatusBadge(b.status)}
                           </td>
-                          <td className="py-3.5 px-2 truncate">
-                            {b.status === "confirmed" ? (
-                              <button
-                                type="button"
-                                onClick={() => setBookingToCancel({ booking: b, mode: "client" })}
-                                className="px-3 py-1.5 rounded-xl text-xs bg-rose-500/15 hover:bg-rose-500 text-rose-300 hover:text-white cursor-pointer transition"
-                              >
-                                لغو نوبت
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteMyBookingHistory(b.id)}
-                                className="px-3 py-1.5 rounded-xl text-xs bg-white/10 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/25 cursor-pointer transition"
-                              >
-                                حذف از تاریخچه
-                              </button>
-                            )}
+                          <td className="py-3.5 px-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {b.status === "confirmed" ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setBookingToCancel({ booking: b, mode: "client" })}
+                                  className="px-3 py-1.5 rounded-xl text-xs bg-rose-500/15 hover:bg-rose-500 text-rose-300 hover:text-white cursor-pointer transition"
+                                >
+                                  درخواست لغو
+                                </button>
+                              ) : b.status === "cancel_pending_host" ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleWithdrawCancel(b.id, "client")}
+                                  className="px-3 py-1.5 rounded-xl text-xs bg-amber-500/15 hover:bg-amber-500 text-amber-300 hover:text-white cursor-pointer transition"
+                                >
+                                  انصراف از لغو
+                                </button>
+                              ) : b.status === "cancel_pending_client" ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApproveCancel(b.id, "client")}
+                                    className="px-3 py-1.5 rounded-xl text-xs bg-rose-500/15 hover:bg-rose-500 text-rose-300 hover:text-white cursor-pointer transition"
+                                  >
+                                    تایید لغو
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleWithdrawCancel(b.id, "client")}
+                                    className="px-3 py-1.5 rounded-xl text-xs bg-emerald-500/15 hover:bg-emerald-500 text-emerald-300 hover:text-white cursor-pointer transition"
+                                  >
+                                    رد لغو
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteMyBookingHistory(b.id)}
+                                  className="px-3 py-1.5 rounded-xl text-xs bg-white/10 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/25 cursor-pointer transition"
+                                >
+                                  حذف از تاریخچه
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -2232,7 +2336,7 @@ export default function FreelancerDashboardPage() {
             </div>
 
             <p className="text-[11px] opacity-75 leading-relaxed">
-              با تایید لغو، وضعیت این نوبت به «لغو شده» تغییر می‌کند و زمان آن دوباره برای رزرو آزاد خواهد شد.
+              با ثبت درخواست لغو، وضعیت نوبت به «در انتظار تایید لغو» تغییر می‌کند و تا زمان تایید طرف مقابل، بازه زمانی آزاد نمی‌شود. تا قبل از تایید، امکان «انصراف از لغو» خواهید داشت.
             </p>
 
             <div className="pt-2 flex items-center justify-end gap-2.5">

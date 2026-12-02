@@ -58,10 +58,33 @@ def test_booking_auth_conflict_and_soft_cancel_history(client, two_users):
     assert stats["total_revenue"] == 800000
     assert stats["active_clients"] == 1
 
-    # ۶. لغو رزرو با حفظ تاریخچه (CANCELLED) و آزاد شدن اسلات
-    cancel = client.delete(f"/api/v1/bookings/{b1_id}", headers=host_h)
-    assert cancel.status_code == 200
-    assert cancel.json()["status"] == "CANCELLED"
+    # ۶. درخواست لغو دو مرحله‌ای با قابلیت بازگشت تا قبل از تایید طرف مقابل
+    req_cancel = client.delete(f"/api/v1/bookings/{b1_id}", headers=host_h)
+    assert req_cancel.status_code == 200
+    assert req_cancel.json()["status"] == "CANCEL_PENDING_CLIENT"
+
+    # تا قبل از تایید طرف مقابل، بازه هنوز آزاد نشده و قابل رزرو نیست
+    still_locked = client.post("/api/v1/bookings", json=payload, headers=client_h)
+    assert still_locked.status_code == 409
+
+    # بازگشت از لغو (انصراف) -> برگشت به CONFIRMED
+    withdraw = client.post(f"/api/v1/bookings/{b1_id}/cancel/withdraw", headers=host_h)
+    assert withdraw.status_code == 200
+    assert withdraw.json()["status"] == "CONFIRMED"
+
+    # ثبت مجدد درخواست لغو و تایید نهایی توسط طرف مقابل (مراجع)
+    req_cancel_again = client.delete(f"/api/v1/bookings/{b1_id}", headers=host_h)
+    assert req_cancel_again.status_code == 200
+    assert req_cancel_again.json()["status"] == "CANCEL_PENDING_CLIENT"
+
+    # خود درخواست‌دهنده (میزبان) نمی‌تواند درخواست خودش را تایید نهایی کند -> 403
+    self_approve = client.post(f"/api/v1/bookings/{b1_id}/cancel/approve", headers=host_h)
+    assert self_approve.status_code == 403
+
+    # تایید نهایی توسط طرف مقابل (مراجع) -> CANCELLED و آزاد شدن اسلات
+    approve = client.post(f"/api/v1/bookings/{b1_id}/cancel/approve", headers=client_h)
+    assert approve.status_code == 200
+    assert approve.json()["status"] == "CANCELLED"
 
     # لغو مجدد همان رزرو -> 400
     double_cancel = client.delete(f"/api/v1/bookings/{b1_id}", headers=host_h)

@@ -70,6 +70,26 @@ def get_host_bookings(db: Session, host_user_id: int) -> list[Booking]:
     return list(db.scalars(stmt).all())
 
 
+def request_cancel_booking(db: Session, booking: Booking, requested_by: str) -> Booking:
+    """ثبت درخواست لغو در انتظار تایید طرف مقابل (بدون آزادسازی فوری اسلات)."""
+    booking.status = (
+        "CANCEL_PENDING_HOST" if requested_by == "client" else "CANCEL_PENDING_CLIENT"
+    )
+    db.add(booking)
+    db.commit()
+    db.refresh(booking)
+    return booking
+
+
+def withdraw_cancel_request(db: Session, booking: Booking) -> Booking:
+    """بازگشت از درخواست لغو (انصراف یا رد درخواست) و بازگرداندن وضعیت به CONFIRMED."""
+    booking.status = "CONFIRMED"
+    db.add(booking)
+    db.commit()
+    db.refresh(booking)
+    return booking
+
+
 def cancel_booking(db: Session, booking: Booking) -> Booking:
     """لغو رزرو با حفظ تاریخچه (تغییر وضعیت به CANCELLED) و آزاد کردن بازه زمانی."""
     booking.status = "CANCELLED"

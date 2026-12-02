@@ -9,6 +9,8 @@ from app.crud.booking import (
     delete_cancelled_booking,
     get_host_bookings,
     get_user_bookings,
+    request_cancel_booking,
+    withdraw_cancel_request,
 )
 from app.db.session import get_db
 from app.models.booking import Booking
@@ -68,7 +70,8 @@ def get_host_dashboard_stats(
     """آمار تجمیعی داشبورد فریلنسر (مجموع رزروها، جلسات پیش‌رو، درآمد کل و مراجعان یکتا)."""
     bookings = get_host_bookings(db, host_user_id=current_user.id)
     now = datetime.now(timezone.utc)
-    confirmed = [b for b in bookings if b.status == "CONFIRMED"]
+    active_statuses = ("CONFIRMED", "CANCEL_PENDING_HOST", "CANCEL_PENDING_CLIENT")
+    confirmed = [b for b in bookings if b.status in active_statuses]
     upcoming = [b for b in confirmed if b.slot and b.slot.start_time >= now]
     total_revenue = sum(b.slot.service.price for b in confirmed if b.slot and b.slot.service)
     unique_clients = len({b.client_email for b in confirmed})
@@ -108,11 +111,97 @@ def delete_booking(
             detail="Booking is already cancelled.",
         )
 
+    if booking.status in ("CANCEL_PENDING_HOST", "CANCEL_PENDING_CLIENT"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cancellation request is already pending approval.",
+        )
+
+    requested_by = "client" if is_client else "host"
+    pending = request_cancel_booking(db, booking, requested_by=requested_by)
+    return {
+        "message": "Cancellation requested and waiting for the other party's approval.",
+        "booking_id": pending.id,
+        "status": pending.status,
+    }
+
+
+@router.post("/{booking_id}/cancel/approve", status_code=status.HTTP_200_OK)
+def approve_booking_cancellation(
+    booking_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """تایید نهایی درخواست لغو توسط طرف مقابل و آزادسازی بازه زمانی."""
+    booking = db.get(Booking, booking_id)
+    if not booking:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Booking not found.",
+        )
+
+    is_client = booking.client_id == current_user.id
+    is_host = booking.slot is not None and booking.slot.user_id == current_user.id
+
+    if booking.status == "CANCEL_PENDING_HOST":
+        if not is_host:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the host can approve this cancellation request.",
+            )
+    elif booking.status == "CANCEL_PENDING_CLIENT":
+        if not is_client:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the client can approve this cancellation request.",
+            )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No pending cancellation request found for this booking.",
+        )
+
     cancelled = cancel_booking(db, booking)
     return {
-        "message": "Booking successfully cancelled and time slot released.",
+        "message": "Cancellation approved and time slot released.",
         "booking_id": cancelled.id,
         "status": cancelled.status,
+    }
+
+
+@router.post("/{booking_id}/cancel/withdraw", status_code=status.HTTP_200_OK)
+def withdraw_booking_cancellation(
+    booking_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """بازگشت از درخواست لغو (انصراف درخواست‌دهنده یا رد درخواست توسط طرف مقابل)."""
+    booking = db.get(Booking, booking_id)
+    if not booking:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Booking not found.",
+        )
+
+    is_client = booking.client_id == current_user.id
+    is_host = booking.slot is not None and booking.slot.user_id == current_user.id
+    if not (is_client or is_host):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not enough permissions for this booking.",
+        )
+
+    if booking.status not in ("CANCEL_PENDING_HOST", "CANCEL_PENDING_CLIENT"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No pending cancellation request to withdraw.",
+        )
+
+    restored = withdraw_cancel_request(db, booking)
+    return {
+        "message": "Cancellation request withdrawn and booking restored.",
+        "booking_id": restored.id,
+        "status": restored.status,
     }
 
 
