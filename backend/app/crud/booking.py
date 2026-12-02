@@ -23,7 +23,8 @@ def create_booking(
     if client_id is not None and slot.user_id == client_id:
         raise ValueError("SELF_BOOKING")
 
-    # ۴. ثبت رزرو (پشتیبانی از رزرو مهمان و کاربر عضو)
+    # ۴. ثبت رزرو (کپی خودکار لینک جلسه از خدمت در صورت وجود)
+    default_meeting_link = slot.service.meeting_link if slot.service else None
     db_booking = Booking(
         slot_id=booking_in.slot_id,
         service_id=booking_in.service_id,
@@ -32,6 +33,7 @@ def create_booking(
         client_email=str(booking_in.client_email).lower().strip(),
         client_phone=booking_in.client_phone.strip(),
         notes=booking_in.notes.strip() if booking_in.notes else None,
+        meeting_link=default_meeting_link,
         status="CONFIRMED",
     )
 

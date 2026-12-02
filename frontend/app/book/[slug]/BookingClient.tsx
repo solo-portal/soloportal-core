@@ -19,6 +19,7 @@ interface ServiceOption {
   duration_minutes: number;
   description: string;
   price: number;
+  meeting_link?: string | null;
 }
 
 interface TimeSlotOption {
@@ -32,6 +33,7 @@ interface TimeSlotOption {
 interface BookingResponse {
   id: number;
   status: string;
+  meeting_link?: string | null;
 }
 
 export default function DynamicBookingPage() {
@@ -71,6 +73,7 @@ export default function DynamicBookingPage() {
   // نتیجه تایید نهایی
   const [confirmedBookingId, setConfirmedBookingId] = useState<number | null>(null);
   const [confirmedSlotSnapshot, setConfirmedSlotSnapshot] = useState<TimeSlotOption | null>(null);
+  const [confirmedMeetingLink, setConfirmedMeetingLink] = useState<string>("");
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false);
 
   const formatPersianNumber = (num: number) => num.toLocaleString("fa-IR");
@@ -248,6 +251,7 @@ export default function DynamicBookingPage() {
       );
 
       setConfirmedSlotSnapshot(selectedSlot);
+      setConfirmedMeetingLink(created.meeting_link || selectedService.meeting_link || "");
       setConfirmedBookingId(created.id || Math.floor(100 + Math.random() * 900));
       // حذف فوری اسلات رزروشده از لیست اسلات‌های آزاد در حافظه صفحه
       setSlots((prev) => prev.filter((s) => s.id !== selectedSlot.id));
@@ -265,6 +269,7 @@ export default function DynamicBookingPage() {
   const handleResetWizard = () => {
     setConfirmedBookingId(null);
     setConfirmedSlotSnapshot(null);
+    setConfirmedMeetingLink("");
     setStep(1);
     setSelectedSlotId(null);
     setNotes("");
@@ -973,6 +978,19 @@ export default function DynamicBookingPage() {
                     <span className="opacity-75">مبلغ:</span>
                     <strong>{formatPrice(selectedService.price)}</strong>
                   </div>
+                  {confirmedMeetingLink && (
+                    <div className="pt-2 border-t border-current/10 flex items-center justify-between gap-2">
+                      <span className="opacity-75">لینک جلسه آنلاین:</span>
+                      <a
+                        href={confirmedMeetingLink}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-3 py-1 rounded-lg bg-[#1D8B94] hover:bg-[#4FB8B4] text-white font-bold transition"
+                      >
+                        ورود به جلسه ↗
+                      </a>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-2">

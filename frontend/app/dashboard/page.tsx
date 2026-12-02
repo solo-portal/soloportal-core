@@ -46,6 +46,7 @@ interface BookingItem {
   price?: number;
   status: "confirmed" | "cancelled" | string;
   notes?: string;
+  meeting_link?: string | null;
   host_name?: string;
   host_slug?: string;
   client?: {
@@ -74,6 +75,7 @@ interface DashboardService {
   duration_minutes: number;
   description: string;
   price: number;
+  meeting_link?: string | null;
 }
 
 interface TimeSlotItem {
@@ -85,6 +87,16 @@ interface TimeSlotItem {
   service?: {
     title?: string;
   };
+}
+
+interface NotificationItem {
+  id: number;
+  title: string;
+  message: string;
+  type: string;
+  booking_id?: number | null;
+  is_read: boolean;
+  created_at: string;
 }
 
 export default function FreelancerDashboardPage() {
@@ -143,7 +155,15 @@ export default function FreelancerDashboardPage() {
   const [serviceDuration, setServiceDuration] = useState<number>(60);
   const [servicePrice, setServicePrice] = useState<string>("");
   const [serviceDesc, setServiceDesc] = useState<string>("");
+  const [serviceMeetingLink, setServiceMeetingLink] = useState<string>("");
   const [isSavingService, setIsSavingService] = useState<boolean>(false);
+  const [bookingMeetingLink, setBookingMeetingLink] = useState<string>("");
+  const [isSavingMeetingLink, setIsSavingMeetingLink] = useState<boolean>(false);
+
+  // وضعیت‌های اعلان‌ها
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [unreadNotifs, setUnreadNotifs] = useState<number>(0);
+  const [showNotifications, setShowNotifications] = useState<boolean>(false);
 
   // وضعیت‌های مدیریت اسلات‌ها (متصل به سرویس + تقویم شمسی)
   const [selectedSlotServiceId, setSelectedSlotServiceId] = useState<number | "">("");
@@ -209,8 +229,8 @@ export default function FreelancerDashboardPage() {
         })
       );
 
-      // ۲. دریافت هم‌زمان آمار، رزروهای دریافتی، رزروهای من و خدمات از بک‌اند
-      const [statsRes, bookingsRes, myBookingsRes, servicesRes] = await Promise.all([
+      // ۲. دریافت هم‌زمان آمار، رزروهای دریافتی، رزروهای من، خدمات و اعلان‌ها از بک‌اند
+      const [statsRes, bookingsRes, myBookingsRes, servicesRes, notifsRes] = await Promise.all([
         apiRequest<HostStats>("/bookings/host/stats", { method: "GET" }, true).catch(() => ({
           total_bookings: 0,
           upcoming_bookings: 0,
@@ -222,7 +242,15 @@ export default function FreelancerDashboardPage() {
         apiRequest<DashboardService[]>(`/users/${me.slug}/services`, { method: "GET" }, true).catch(
           () => []
         ),
+        apiRequest<{ items: NotificationItem[]; unread_count: number }>(
+          "/notifications",
+          { method: "GET" },
+          true
+        ).catch(() => ({ items: [], unread_count: 0 })),
       ]);
+
+      setNotifications(Array.isArray(notifsRes?.items) ? notifsRes.items : []);
+      setUnreadNotifs(typeof notifsRes?.unread_count === "number" ? notifsRes.unread_count : 0);
 
       const normalizeList = (list: BookingItem[]): BookingItem[] =>
         (Array.isArray(list) ? list : []).map((b) => ({
@@ -341,6 +369,28 @@ export default function FreelancerDashboardPage() {
     const newTheme = !isDark;
     setIsDark(newTheme);
     localStorage.setItem("soloportal_theme", newTheme ? "dark" : "light");
+  };
+
+  const handleMarkNotificationRead = async (notifId: number) => {
+    try {
+      await apiRequest(`/notifications/${notifId}/read`, { method: "PATCH" }, true);
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === notifId ? { ...n, is_read: true } : n))
+      );
+      setUnreadNotifs((prev) => Math.max(0, prev - 1));
+    } catch {
+      // نادیده گرفتن
+    }
+  };
+
+  const handleMarkAllNotificationsRead = async () => {
+    try {
+      await apiRequest("/notifications/read-all", { method: "POST" }, true);
+      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+      setUnreadNotifs(0);
+    } catch {
+      // نادیده گرفتن
+    }
   };
 
   const handleCopyPortalLink = () => {
@@ -552,12 +602,44 @@ export default function FreelancerDashboardPage() {
     }
   };
 
+  const openBookingDetails = (b: BookingItem) => {
+    setSelectedBooking(b);
+    setBookingMeetingLink(b.meeting_link || "");
+  };
+
+  const handleSaveBookingMeetingLink = async () => {
+    if (!selectedBooking) return;
+    setIsSavingMeetingLink(true);
+    try {
+      const updated = await apiRequest<BookingItem>(
+        `/bookings/${selectedBooking.id}/meeting-link`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ meeting_link: bookingMeetingLink.trim() || null }),
+        },
+        true
+      );
+      const nextLink = updated.meeting_link || null;
+      setSelectedBooking({ ...selectedBooking, meeting_link: nextLink });
+      setBookings((prev) =>
+        prev.map((item) =>
+          item.id === selectedBooking.id ? { ...item, meeting_link: nextLink } : item
+        )
+      );
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "خطا در ذخیره لینک جلسه");
+    } finally {
+      setIsSavingMeetingLink(false);
+    }
+  };
+
   const openCreateServiceForm = () => {
     setEditingServiceId(null);
     setServiceTitle("");
     setServiceDuration(60);
     setServicePrice("");
     setServiceDesc("");
+    setServiceMeetingLink("");
     setShowServiceForm(true);
   };
 
@@ -567,6 +649,7 @@ export default function FreelancerDashboardPage() {
     setServiceDuration(srv.duration_minutes);
     setServicePrice(String(srv.price));
     setServiceDesc(srv.description || "");
+    setServiceMeetingLink(srv.meeting_link || "");
     setShowServiceForm(true);
   };
 
@@ -588,6 +671,7 @@ export default function FreelancerDashboardPage() {
         duration_minutes: Number(serviceDuration),
         price: numericPrice,
         description: serviceDesc.trim() || "جلسه مشاوره تخصصی آنلاین",
+        meeting_link: serviceMeetingLink.trim() || null,
       };
 
       if (editingServiceId !== null) {
@@ -798,6 +882,74 @@ export default function FreelancerDashboardPage() {
             >
               صفحه رزرو متخصصان
             </a>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowNotifications((prev) => !prev)}
+                title="اعلان‌ها"
+                className={
+                  isDark
+                    ? "relative p-2 rounded-xl border cursor-pointer flex items-center justify-center bg-white/10 hover:bg-white/20 border-white/20 text-[#98D8D0] transition"
+                    : "relative p-2 rounded-xl border cursor-pointer flex items-center justify-center bg-white hover:bg-[#E2F4F0] border-[#1D8B94]/25 text-[#1D8B94] transition"
+                }
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
+                </svg>
+                {unreadNotifs > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">
+                    {formatPersianNumber(unreadNotifs)}
+                  </span>
+                )}
+              </button>
+
+              {showNotifications && (
+                <div
+                  className={
+                    isDark
+                      ? "absolute left-0 mt-2 w-80 max-h-96 overflow-y-auto rounded-2xl border border-white/15 bg-[#04222B] shadow-2xl z-50 p-3 space-y-2 text-right"
+                      : "absolute left-0 mt-2 w-80 max-h-96 overflow-y-auto rounded-2xl border border-[#98D8D0] bg-white shadow-2xl z-50 p-3 space-y-2 text-right"
+                  }
+                >
+                  <div className="flex items-center justify-between pb-2 border-b border-current/10">
+                    <span className="text-xs font-bold">اعلان‌ها</span>
+                    {unreadNotifs > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleMarkAllNotificationsRead}
+                        className="text-[11px] text-[#4FB8B4] hover:underline cursor-pointer"
+                      >
+                        خواندن همه ✓
+                      </button>
+                    )}
+                  </div>
+                  {notifications.length === 0 ? (
+                    <p className="text-xs opacity-65 py-4 text-center">اعلانی وجود ندارد.</p>
+                  ) : (
+                    notifications.map((n) => (
+                      <div
+                        key={n.id}
+                        onClick={() => !n.is_read && handleMarkNotificationRead(n.id)}
+                        className={
+                          n.is_read
+                            ? "p-2.5 rounded-xl text-xs opacity-70 bg-white/5"
+                            : isDark
+                            ? "p-2.5 rounded-xl text-xs bg-[#1D8B94]/20 border border-[#4FB8B4]/30 cursor-pointer"
+                            : "p-2.5 rounded-xl text-xs bg-[#E2F4F0] border border-[#1D8B94]/25 cursor-pointer"
+                        }
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <strong className="text-[11px]">{n.title}</strong>
+                          {!n.is_read && <span className="w-2 h-2 rounded-full bg-[#4FB8B4] shrink-0" />}
+                        </div>
+                        <p className="text-[11px] opacity-85 mt-1 leading-relaxed">{n.message}</p>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
 
             <button
               type="button"
@@ -1134,7 +1286,7 @@ export default function FreelancerDashboardPage() {
                             <td className="py-3.5 px-2 truncate">
                               <button
                                 type="button"
-                                onClick={() => setSelectedBooking(b)}
+                                onClick={() => openBookingDetails(b)}
                                 className="px-3 py-1.5 rounded-xl text-xs bg-[#1D8B94]/25 hover:bg-[#1D8B94] text-[#98D8D0] hover:text-white cursor-pointer transition"
                               >
                                 جزئیات
@@ -1250,7 +1402,7 @@ export default function FreelancerDashboardPage() {
                             <div className="flex flex-wrap items-center gap-1.5">
                               <button
                                 type="button"
-                                onClick={() => setSelectedBooking(b)}
+                                onClick={() => openBookingDetails(b)}
                                 className="px-2.5 py-1.5 rounded-xl text-xs bg-[#1D8B94]/25 hover:bg-[#1D8B94] text-[#98D8D0] hover:text-white cursor-pointer transition shrink-0"
                               >
                                 جزئیات
@@ -1402,6 +1554,16 @@ export default function FreelancerDashboardPage() {
                           </td>
                           <td className="py-3.5 px-2">
                             <div className="flex flex-wrap items-center gap-1.5">
+                              {b.meeting_link && b.status !== "cancelled" && (
+                                <a
+                                  href={b.meeting_link}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="px-3 py-1.5 rounded-xl text-xs bg-[#1D8B94]/25 hover:bg-[#1D8B94] text-[#98D8D0] hover:text-white transition"
+                                >
+                                  ورود به جلسه ↗
+                                </a>
+                              )}
                               {b.status === "confirmed" ? (
                                 <button
                                   type="button"
@@ -1552,6 +1714,23 @@ export default function FreelancerDashboardPage() {
                       }
                     />
                   </div>
+                  <div>
+                    <label className="block text-xs font-semibold mb-1.5">
+                      لینک جلسه آنلاین پیش‌فرض (اختیاری)
+                    </label>
+                    <input
+                      type="url"
+                      dir="ltr"
+                      value={serviceMeetingLink}
+                      onChange={(e) => setServiceMeetingLink(e.target.value)}
+                      placeholder="https://meet.google.com/xxx-yyyy-zzz"
+                      className={
+                        isDark
+                          ? "w-full px-3.5 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs text-white text-left focus:outline-none"
+                          : "w-full px-3.5 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs text-[#04222B] text-left focus:outline-none"
+                      }
+                    />
+                  </div>
                   <div className="flex justify-end">
                     <button
                       type="submit"
@@ -1605,6 +1784,16 @@ export default function FreelancerDashboardPage() {
                         <p className="text-xs opacity-75 leading-relaxed">
                           {srv.description}
                         </p>
+                        {srv.meeting_link && (
+                          <a
+                            href={srv.meeting_link}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] text-[#4FB8B4] hover:underline"
+                          >
+                            🔗 لینک جلسه آنلاین متصل است ↗
+                          </a>
+                        )}
                       </div>
 
                       <div
@@ -2251,6 +2440,43 @@ export default function FreelancerDashboardPage() {
                   </p>
                 </div>
               )}
+              <div className="pt-2 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="opacity-70">لینک جلسه آنلاین:</span>
+                  {selectedBooking.meeting_link && (
+                    <a
+                      href={selectedBooking.meeting_link}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[11px] text-[#4FB8B4] font-bold hover:underline"
+                    >
+                      باز کردن لینک ↗
+                    </a>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={bookingMeetingLink}
+                    onChange={(e) => setBookingMeetingLink(e.target.value)}
+                    placeholder="https://meet.google.com/..."
+                    className={
+                      isDark
+                        ? "flex-1 px-3 py-2 rounded-xl border bg-white/5 border-white/15 text-xs text-white text-left focus:outline-none"
+                        : "flex-1 px-3 py-2 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs text-[#04222B] text-left focus:outline-none"
+                    }
+                  />
+                  <button
+                    type="button"
+                    disabled={isSavingMeetingLink}
+                    onClick={handleSaveBookingMeetingLink}
+                    className="px-3 py-2 rounded-xl text-xs font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] disabled:opacity-60 text-white cursor-pointer transition shrink-0"
+                  >
+                    {isSavingMeetingLink ? "..." : "ذخیره لینک"}
+                  </button>
+                </div>
+              </div>
             </div>
 
             <div className="pt-3 flex items-center justify-end gap-2">
