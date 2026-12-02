@@ -32,6 +32,7 @@ class Booking(Base):
     client_email: Mapped[str] = mapped_column(String(255), nullable=False)
     client_phone: Mapped[str] = mapped_column(String(30), nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    meeting_link: Mapped[str | None] = mapped_column(String(500), nullable=True)
     status: Mapped[str] = mapped_column(String(50), default="CONFIRMED", nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(

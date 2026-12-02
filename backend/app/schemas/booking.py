@@ -22,6 +22,10 @@ class ClientAccountSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class BookingMeetingLinkUpdate(BaseModel):
+    meeting_link: str | None = Field(default=None, max_length=500)
+
+
 class BookingRead(BaseModel):
     id: int
     slot_id: int
@@ -31,6 +35,7 @@ class BookingRead(BaseModel):
     client_email: str
     client_phone: str
     notes: str | None = None
+    meeting_link: str | None = None
     status: str
     created_at: datetime
     slot: TimeSlotRead | None = None

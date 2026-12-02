@@ -12,6 +12,7 @@ def create_user_service(db: Session, user_id: int, service_in: ServiceCreate) ->
         description=service_in.description,
         duration_minutes=service_in.duration_minutes,
         price=service_in.price,
+        meeting_link=service_in.meeting_link.strip() if service_in.meeting_link else None,
         is_active=service_in.is_active,
     )
     db.add(db_service)

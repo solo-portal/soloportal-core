@@ -23,7 +23,8 @@ def create_booking(
     if client_id is not None and slot.user_id == client_id:
         raise ValueError("SELF_BOOKING")
 
-    # ۴. ثبت رزرو (پشتیبانی از رزرو مهمان و کاربر عضو)
+    # ۴. ثبت رزرو (کپی خودکار لینک جلسه از خدمت در صورت وجود)
+    default_meeting_link = slot.service.meeting_link if slot.service else None
     db_booking = Booking(
         slot_id=booking_in.slot_id,
         service_id=booking_in.service_id,
@@ -32,6 +33,7 @@ def create_booking(
         client_email=str(booking_in.client_email).lower().strip(),
         client_phone=booking_in.client_phone.strip(),
         notes=booking_in.notes.strip() if booking_in.notes else None,
+        meeting_link=default_meeting_link,
         status="CONFIRMED",
     )
 
@@ -68,6 +70,26 @@ def get_host_bookings(db: Session, host_user_id: int) -> list[Booking]:
         .order_by(TimeSlot.start_time.asc())
     )
     return list(db.scalars(stmt).all())
+
+
+def request_cancel_booking(db: Session, booking: Booking, requested_by: str) -> Booking:
+    """ثبت درخواست لغو در انتظار تایید طرف مقابل (بدون آزادسازی فوری اسلات)."""
+    booking.status = (
+        "CANCEL_PENDING_HOST" if requested_by == "client" else "CANCEL_PENDING_CLIENT"
+    )
+    db.add(booking)
+    db.commit()
+    db.refresh(booking)
+    return booking
+
+
+def withdraw_cancel_request(db: Session, booking: Booking) -> Booking:
+    """بازگشت از درخواست لغو (انصراف یا رد درخواست) و بازگرداندن وضعیت به CONFIRMED."""
+    booking.status = "CONFIRMED"
+    db.add(booking)
+    db.commit()
+    db.refresh(booking)
+    return booking
 
 
 def cancel_booking(db: Session, booking: Booking) -> Booking:

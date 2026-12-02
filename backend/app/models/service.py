@@ -16,6 +16,7 @@ class Service(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     duration_minutes: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
     price: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    meeting_link: Mapped[str | None] = mapped_column(String(500), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(
