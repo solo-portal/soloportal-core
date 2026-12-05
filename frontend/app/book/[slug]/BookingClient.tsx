@@ -11,6 +11,21 @@ interface FreelancerProfile {
   slug: string;
   headline?: string | null;
   bio?: string | null;
+  avatar_url?: string | null;
+}
+
+interface ReviewItem {
+  id: number;
+  client_name: string;
+  rating: number;
+  comment?: string | null;
+  created_at: string;
+}
+
+interface ReviewSummary {
+  average_rating: number;
+  total_reviews: number;
+  items: ReviewItem[];
 }
 
 interface ServiceOption {
@@ -54,6 +69,7 @@ export default function DynamicBookingPage() {
   const [isLoadingPage, setIsLoadingPage] = useState<boolean>(true);
   const [isLoadingSlots, setIsLoadingSlots] = useState<boolean>(false);
   const [notFoundError, setNotFoundError] = useState<string>("");
+  const [reviewsSummary, setReviewsSummary] = useState<ReviewSummary | null>(null);
 
   // مراحل ویزارد: 1 = انتخاب خدمت | 2 = انتخاب زمان | 3 = مشخصات و تایید
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -122,6 +138,7 @@ export default function DynamicBookingPage() {
         setLoggedInUser(parsed);
         if (parsed.fullName) setClientName(parsed.fullName);
         if (parsed.email) setClientEmail(parsed.email);
+        if (parsed.phoneNumber) setClientPhone(parsed.phoneNumber);
       } catch {
         // نادیده گرفتن
       }
@@ -157,12 +174,14 @@ export default function DynamicBookingPage() {
       setIsLoadingPage(true);
       setNotFoundError("");
       try {
-        const [profileData, servicesData] = await Promise.all([
+        const [profileData, servicesData, reviewsData] = await Promise.all([
           apiRequest<FreelancerProfile>(`/users/${slug}`, { method: "GET" }),
           apiRequest<ServiceOption[]>(`/users/${slug}/services`, { method: "GET" }),
+          apiRequest<ReviewSummary>(`/users/${slug}/reviews`, { method: "GET" }).catch(() => null),
         ]);
 
         setFreelancer(profileData);
+        setReviewsSummary(reviewsData);
         const validServices = Array.isArray(servicesData) ? servicesData : [];
         setServices(validServices);
         if (validServices.length > 0) {
@@ -581,9 +600,17 @@ export default function DynamicBookingPage() {
             >
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-3.5">
-                  <div className="w-12 h-12 rounded-2xl bg-[#1D8B94] text-white font-bold text-lg flex items-center justify-center shadow-sm shrink-0">
-                    {freelancer.full_name.charAt(0)}
-                  </div>
+                  {freelancer.avatar_url ? (
+                    <img
+                      src={freelancer.avatar_url}
+                      alt={freelancer.full_name}
+                      className="w-12 h-12 rounded-2xl object-cover shadow-sm shrink-0 border border-white/15"
+                    />
+                  ) : (
+                    <div className="w-12 h-12 rounded-2xl bg-[#1D8B94] text-white font-bold text-lg flex items-center justify-center shadow-sm shrink-0">
+                      {freelancer.full_name.charAt(0)}
+                    </div>
+                  )}
                   <div className="text-right">
                     <h1 className={isDark ? "font-bold text-base sm:text-lg text-white" : "font-bold text-base sm:text-lg text-[#04222B]"}>
                       {freelancer.full_name}
@@ -597,16 +624,23 @@ export default function DynamicBookingPage() {
                   </div>
                 </div>
 
-                <span
-                  className={
-                    isDark
-                      ? "inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-400/25"
-                      : "inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full font-semibold bg-emerald-500/10 text-emerald-700 border border-emerald-500/25"
-                  }
-                >
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                  پورتال فعال
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {reviewsSummary && reviewsSummary.total_reviews > 0 && (
+                    <span className="inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-full font-bold bg-amber-500/15 text-amber-400 border border-amber-400/25">
+                      ★ {reviewsSummary.average_rating.toLocaleString("fa-IR")} ({formatPersianNumber(reviewsSummary.total_reviews)} نظر)
+                    </span>
+                  )}
+                  <span
+                    className={
+                      isDark
+                        ? "inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-400/25"
+                        : "inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full font-semibold bg-emerald-500/10 text-emerald-700 border border-emerald-500/25"
+                    }
+                  >
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                    پورتال فعال
+                  </span>
+                </div>
               </div>
 
               {freelancer.bio && (
@@ -1082,6 +1116,48 @@ export default function DynamicBookingPage() {
                   >
                     جستجوی متخصصان
                   </a>
+                </div>
+              </div>
+            )}
+
+            {/* بخش نظرات و امتیاز مراجعان */}
+            {reviewsSummary && reviewsSummary.items.length > 0 && (
+              <div
+                className={
+                  isDark
+                    ? "pt-5 border-t border-white/10 space-y-3 text-right"
+                    : "pt-5 border-t border-[#98D8D0]/40 space-y-3 text-right"
+                }
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold">
+                    نظرات مراجعان ({formatPersianNumber(reviewsSummary.total_reviews)})
+                  </h3>
+                  <span className="text-xs font-bold text-amber-400">
+                    ★ {reviewsSummary.average_rating.toLocaleString("fa-IR")} از ۵
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {reviewsSummary.items.slice(0, 6).map((rev) => (
+                    <div
+                      key={rev.id}
+                      className={
+                        isDark
+                          ? "p-3.5 rounded-2xl bg-white/5 border border-white/10 space-y-1.5"
+                          : "p-3.5 rounded-2xl bg-[#F2F8F6] border border-[#98D8D0]/40 space-y-1.5"
+                      }
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <strong>{rev.client_name}</strong>
+                        <span className="text-amber-400 font-bold">
+                          {"★".repeat(rev.rating)}
+                        </span>
+                      </div>
+                      {rev.comment && (
+                        <p className="text-[11px] opacity-80 leading-relaxed">{rev.comment}</p>
+                      )}
+                    </div>
+                  ))}
                 </div>
               </div>
             )}

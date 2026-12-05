@@ -57,6 +57,7 @@ def get_user_bookings(db: Session, client_id: int) -> list[Booking]:
         .options(
             joinedload(Booking.slot).joinedload(TimeSlot.service),
             joinedload(Booking.slot).joinedload(TimeSlot.user),
+            joinedload(Booking.review),
         )
         .where(Booking.client_id == client_id)
         .order_by(Booking.created_at.desc())

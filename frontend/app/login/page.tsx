@@ -14,6 +14,7 @@ interface UserProfile {
   email: string;
   full_name: string;
   slug: string;
+  phone_number?: string | null;
 }
 
 function LoginFormContent() {
@@ -103,6 +104,7 @@ function LoginFormContent() {
           fullName: me.full_name,
           email: me.email,
           slug: me.slug,
+          phoneNumber: me.phone_number || "",
         })
       );
 

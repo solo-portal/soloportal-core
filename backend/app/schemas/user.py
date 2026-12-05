@@ -8,6 +8,7 @@ class UserBase(BaseModel):
     slug: str
     headline: str | None = Field(default=None, max_length=200)
     bio: str | None = None
+    avatar_url: str | None = None
     phone_number: str | None = None
 
 
@@ -20,6 +21,7 @@ class UserUpdate(BaseModel):
     slug: str | None = Field(default=None, min_length=2, max_length=100)
     headline: str | None = Field(default=None, max_length=200)
     bio: str | None = None
+    avatar_url: str | None = None
     phone_number: str | None = Field(default=None, max_length=20)
 
 
