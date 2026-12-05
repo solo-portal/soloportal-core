@@ -51,3 +51,10 @@ class Booking(Base):
     client: Mapped["User | None"] = relationship(
         "User", foreign_keys=[client_id], back_populates="bookings_made"
     )
+    review: Mapped["Review | None"] = relationship(
+        "Review", back_populates="booking", uselist=False, cascade="all, delete-orphan"
+    )
+
+    @property
+    def has_review(self) -> bool:
+        return self.review is not None

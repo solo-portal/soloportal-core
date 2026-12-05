@@ -1,5 +1,5 @@
-from datetime import datetime
-from pydantic import BaseModel, ConfigDict, model_validator
+from datetime import date, datetime, time
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.service import ServiceRead
 
@@ -24,6 +24,7 @@ class HostSummary(BaseModel):
     full_name: str
     slug: str
     headline: str | None = None
+    avatar_url: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -38,3 +39,32 @@ class TimeSlotRead(TimeSlotBase):
     user: HostSummary | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class TimeSlotBulkCreate(BaseModel):
+    service_id: int
+    start_date: date
+    end_date: date
+    weekdays: list[int] = Field(..., min_length=1)
+    daily_start_time: time
+    daily_end_time: time
+    break_minutes: int = Field(default=0, ge=0, le=120)
+    timezone_offset_minutes: int = Field(default=210, ge=-720, le=840)
+
+    @model_validator(mode="after")
+    def validate_bulk_range(self) -> "TimeSlotBulkCreate":
+        if self.end_date < self.start_date:
+            raise ValueError("end_date must be on or after start_date")
+        if (self.end_date - self.start_date).days > 60:
+            raise ValueError("Date range cannot exceed 60 days")
+        if self.daily_end_time <= self.daily_start_time:
+            raise ValueError("daily_end_time must be after daily_start_time")
+        if any(day < 0 or day > 6 for day in self.weekdays):
+            raise ValueError("weekdays must be integers between 0 (Mon) and 6 (Sun)")
+        return self
+
+
+class TimeSlotBulkResult(BaseModel):
+    created_count: int
+    skipped_overlap_count: int
+    slots: list[TimeSlotRead]

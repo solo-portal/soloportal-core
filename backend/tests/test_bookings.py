@@ -239,3 +239,33 @@ def test_unauthorized_third_party_and_pay_cancel(client, two_users):
         headers=client_h,
     )
     assert rebook.status_code == 201
+    rebook_id = rebook.json()["id"]
+
+    # ثبت امتیاز و نظر برای رزرو و بررسی جلوگیری از ثبت نظر تکراری یا توسط شخص ثالث
+    assert (
+        client.post(
+            f"/api/v1/bookings/{rebook_id}/review",
+            json={"rating": 5, "comment": "عالی بود"},
+            headers=stranger_h,
+        ).status_code
+        == 403
+    )
+    rev = client.post(
+        f"/api/v1/bookings/{rebook_id}/review",
+        json={"rating": 5, "comment": "مشاوره بسیار دقیق و کاربردی بود"},
+        headers=client_h,
+    )
+    assert rev.status_code == 201
+    assert rev.json()["rating"] == 5
+
+    dup_rev = client.post(
+        f"/api/v1/bookings/{rebook_id}/review",
+        json={"rating": 4, "comment": "تکراری"},
+        headers=client_h,
+    )
+    assert dup_rev.status_code == 400
+
+    summary = client.get(f"/api/v1/users/{slug}/reviews")
+    assert summary.status_code == 200
+    assert summary.json()["total_reviews"] == 1
+    assert summary.json()["average_rating"] == 5.0

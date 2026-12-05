@@ -10,14 +10,17 @@ interface SpecialistUser {
   headline?: string | null;
   slug: string;
   bio?: string | null;
+  avatar_url?: string | null;
 }
 
 interface StoredUser {
+  id?: number;
   fullName?: string;
   slug?: string;
 }
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8001";
+const ITEMS_PER_PAGE = 6;
 
 export default function SpecialistsSearchPage() {
   const router = useRouter();
@@ -27,6 +30,7 @@ export default function SpecialistsSearchPage() {
 
   const [query, setQuery] = useState("");
   const [users, setUsers] = useState<SpecialistUser[]>([]);
+  const [currentPage, setCurrentPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -91,6 +95,7 @@ export default function SpecialistsSearchPage() {
           list = data.users;
         }
         setUsers(list);
+        setCurrentPage(1);
       } catch (err: unknown) {
         if ((err as Error).name !== "AbortError") {
           setError("امکان برقراری ارتباط با سرور وجود ندارد.");
@@ -109,6 +114,23 @@ export default function SpecialistsSearchPage() {
   if (!isMounted) {
     return <div className="min-h-screen bg-[#04222B]" />;
   }
+
+  // حذف خودِ کاربر لاگین‌شده از لیست متخصصان قابل رزرو
+  const visibleUsers = users.filter((u) => {
+    if (!currentUser) return true;
+    if (currentUser.slug && u.slug === currentUser.slug) return false;
+    if (currentUser.id !== undefined && u.id !== undefined && Number(u.id) === Number(currentUser.id)) {
+      return false;
+    }
+    return true;
+  });
+
+  const totalPages = Math.max(1, Math.ceil(visibleUsers.length / ITEMS_PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedUsers = visibleUsers.slice(
+    (safePage - 1) * ITEMS_PER_PAGE,
+    safePage * ITEMS_PER_PAGE
+  );
 
   return (
     <div
@@ -332,7 +354,7 @@ export default function SpecialistsSearchPage() {
             <div className="rounded-3xl border border-rose-500/30 bg-rose-500/15 p-6 text-center text-sm text-rose-300">
               {error}
             </div>
-          ) : users.length === 0 ? (
+          ) : visibleUsers.length === 0 ? (
             <div
               className={
                 isDark
@@ -348,69 +370,127 @@ export default function SpecialistsSearchPage() {
               </p>
             </div>
           ) : (
-            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {users.map((specialist) => (
-                <Link
-                  key={specialist.slug}
-                  href={`/book/${specialist.slug}`}
-                  className={
-                    isDark
-                      ? "group flex flex-col justify-between rounded-3xl border border-white/15 bg-[#04222B]/75 backdrop-blur-xl p-6 shadow-xl transition hover:-translate-y-1 hover:border-[#4FB8B4]/60"
-                      : "group flex flex-col justify-between rounded-3xl border border-white bg-white/90 backdrop-blur-xl p-6 shadow-md transition hover:-translate-y-1 hover:border-[#1D8B94]/50 hover:shadow-xl"
-                  }
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#1D8B94] text-lg font-bold text-white shadow-md">
-                        {specialist.full_name ? specialist.full_name.charAt(0) : "س"}
-                      </div>
-                      <span
-                        dir="ltr"
-                        className={
-                          isDark
-                            ? "rounded-full bg-white/10 border border-white/10 px-3 py-1 text-xs font-medium text-[#98D8D0]"
-                            : "rounded-full bg-[#E2F4F0] border border-[#98D8D0]/50 px-3 py-1 text-xs font-medium text-[#1D8B94]"
-                        }
-                      >
-                        @{specialist.slug}
-                      </span>
-                    </div>
-
-                    <h2
-                      className={
-                        isDark
-                          ? "mt-4 text-lg font-extrabold text-white group-hover:text-[#98D8D0] transition"
-                          : "mt-4 text-lg font-extrabold text-[#04222B] group-hover:text-[#1D8B94] transition"
-                      }
-                    >
-                      {specialist.full_name}
-                    </h2>
-
-                    <p
-                      className={
-                        isDark
-                          ? "mt-1.5 line-clamp-2 text-xs sm:text-sm text-[#E2F4F0]/75 leading-relaxed"
-                          : "mt-1.5 line-clamp-2 text-xs sm:text-sm text-[#0A3D4A]/80 leading-relaxed"
-                      }
-                    >
-                      {specialist.headline ? specialist.headline : "مشاور و متخصص در سولوپورتال"}
-                    </p>
-                  </div>
-
-                  <div
+            <div className="space-y-8">
+              <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                {paginatedUsers.map((specialist) => (
+                  <Link
+                    key={specialist.slug}
+                    href={`/book/${specialist.slug}`}
                     className={
                       isDark
-                        ? "mt-6 flex items-center justify-between border-t border-white/10 pt-4 text-xs sm:text-sm font-bold text-[#98D8D0]"
-                        : "mt-6 flex items-center justify-between border-t border-[#98D8D0]/40 pt-4 text-xs sm:text-sm font-bold text-[#1D8B94]"
+                        ? "group flex flex-col justify-between rounded-3xl border border-white/15 bg-[#04222B]/75 backdrop-blur-xl p-6 shadow-xl transition hover:-translate-y-1 hover:border-[#4FB8B4]/60"
+                        : "group flex flex-col justify-between rounded-3xl border border-white bg-white/90 backdrop-blur-xl p-6 shadow-md transition hover:-translate-y-1 hover:border-[#1D8B94]/50 hover:shadow-xl"
                     }
                   >
-                    <span>مشاهده خدمات و رزرو نوبت</span>
-                    <span className="transition-transform group-hover:-translate-x-1">
-                      ←
-                    </span>
-                  </div>
-                </Link>
-              ))}
+                    <div>
+                      <div className="flex items-start justify-between gap-3">
+                        {specialist.avatar_url ? (
+                          <img
+                            src={specialist.avatar_url}
+                            alt={specialist.full_name}
+                            className="h-12 w-12 shrink-0 rounded-2xl object-cover shadow-md border border-white/15"
+                          />
+                        ) : (
+                          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#1D8B94] text-lg font-bold text-white shadow-md">
+                            {specialist.full_name ? specialist.full_name.charAt(0) : "س"}
+                          </div>
+                        )}
+                        <span
+                          dir="ltr"
+                          className={
+                            isDark
+                              ? "rounded-full bg-white/10 border border-white/10 px-3 py-1 text-xs font-medium text-[#98D8D0]"
+                              : "rounded-full bg-[#E2F4F0] border border-[#98D8D0]/50 px-3 py-1 text-xs font-medium text-[#1D8B94]"
+                          }
+                        >
+                          @{specialist.slug}
+                        </span>
+                      </div>
+
+                      <h2
+                        className={
+                          isDark
+                            ? "mt-4 text-lg font-extrabold text-white group-hover:text-[#98D8D0] transition"
+                            : "mt-4 text-lg font-extrabold text-[#04222B] group-hover:text-[#1D8B94] transition"
+                        }
+                      >
+                        {specialist.full_name}
+                      </h2>
+
+                      <p
+                        className={
+                          isDark
+                            ? "mt-1.5 line-clamp-2 text-xs sm:text-sm text-[#E2F4F0]/75 leading-relaxed"
+                            : "mt-1.5 line-clamp-2 text-xs sm:text-sm text-[#0A3D4A]/80 leading-relaxed"
+                        }
+                      >
+                        {specialist.headline ? specialist.headline : "مشاور و متخصص در سولوپورتال"}
+                      </p>
+                    </div>
+
+                    <div
+                      className={
+                        isDark
+                          ? "mt-6 flex items-center justify-between border-t border-white/10 pt-4 text-xs sm:text-sm font-bold text-[#98D8D0]"
+                          : "mt-6 flex items-center justify-between border-t border-[#98D8D0]/40 pt-4 text-xs sm:text-sm font-bold text-[#1D8B94]"
+                      }
+                    >
+                      <span>مشاهده خدمات و رزرو نوبت</span>
+                      <span className="transition-transform group-hover:-translate-x-1">
+                        ←
+                      </span>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+
+              {/* کنترل صفحه‌بندی (Pagination) */}
+              {totalPages > 1 && (
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={safePage === 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className={
+                      isDark
+                        ? "px-4 py-2 rounded-xl text-xs font-semibold border border-white/15 bg-white/5 hover:bg-white/15 disabled:opacity-40 text-[#E2F4F0] cursor-pointer disabled:cursor-not-allowed transition"
+                        : "px-4 py-2 rounded-xl text-xs font-semibold border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] disabled:opacity-40 text-[#04222B] cursor-pointer disabled:cursor-not-allowed transition"
+                    }
+                  >
+                    → صفحه قبل
+                  </button>
+
+                  {Array.from({ length: totalPages }, (_, idx) => idx + 1).map((pageNum) => (
+                    <button
+                      key={pageNum}
+                      type="button"
+                      onClick={() => setCurrentPage(pageNum)}
+                      className={
+                        pageNum === safePage
+                          ? "w-9 h-9 rounded-xl text-xs font-bold bg-[#1D8B94] text-white shadow-md cursor-pointer transition"
+                          : isDark
+                          ? "w-9 h-9 rounded-xl text-xs font-semibold border border-white/15 bg-white/5 hover:bg-white/15 text-[#98D8D0] cursor-pointer transition"
+                          : "w-9 h-9 rounded-xl text-xs font-semibold border border-[#98D8D0]/50 bg-white hover:bg-[#E2F4F0] text-[#1D8B94] cursor-pointer transition"
+                      }
+                    >
+                      {pageNum.toLocaleString("fa-IR")}
+                    </button>
+                  ))}
+
+                  <button
+                    type="button"
+                    disabled={safePage === totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className={
+                      isDark
+                        ? "px-4 py-2 rounded-xl text-xs font-semibold border border-white/15 bg-white/5 hover:bg-white/15 disabled:opacity-40 text-[#E2F4F0] cursor-pointer disabled:cursor-not-allowed transition"
+                        : "px-4 py-2 rounded-xl text-xs font-semibold border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] disabled:opacity-40 text-[#04222B] cursor-pointer disabled:cursor-not-allowed transition"
+                    }
+                  >
+                    صفحه بعد ←
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

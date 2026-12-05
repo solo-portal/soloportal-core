@@ -95,3 +95,52 @@ def test_slot_duration_match_and_overlap_validation(client, two_users):
     # حذف اسلات آزاد
     del_slot = client.delete(f"/api/v1/users/{slug}/slots/{slot_id}", headers=host_h)
     assert del_slot.status_code == 200
+
+
+def test_bulk_recurring_slot_creation(client, two_users):
+    slug = two_users["host"]["slug"]
+    host_h = two_users["host_headers"]
+
+    srv = client.post(
+        f"/api/v1/users/{slug}/services",
+        json={"title": "جلسه برنامه‌ریزی", "duration_minutes": 60, "price": 200000},
+        headers=host_h,
+    ).json()
+    srv_id = srv["id"]
+
+    start_date = (datetime.now(timezone.utc) + timedelta(days=14)).date()
+    end_date = start_date + timedelta(days=6)  # یک هفته کامل -> دقیقا ۱ بار هر روز هفته
+    target_weekday = start_date.weekday()
+
+    # ایجاد ۱ اسلات از قبل در ساعت 09:00 برای تست رد شدن تداخل
+    existing = client.post(
+        f"/api/v1/users/{slug}/slots",
+        json={
+            "service_id": srv_id,
+            "start_time": f"{start_date.isoformat()}T09:00:00+03:30",
+            "end_time": f"{start_date.isoformat()}T10:00:00+03:30",
+        },
+        headers=host_h,
+    )
+    assert existing.status_code == 201
+
+    bulk = client.post(
+        f"/api/v1/users/{slug}/slots/bulk",
+        json={
+            "service_id": srv_id,
+            "start_date": start_date.isoformat(),
+            "end_date": end_date.isoformat(),
+            "weekdays": [target_weekday],
+            "daily_start_time": "09:00",
+            "daily_end_time": "12:00",
+            "break_minutes": 0,
+            "timezone_offset_minutes": 210,
+        },
+        headers=host_h,
+    )
+    assert bulk.status_code == 201
+    data = bulk.json()
+    # 09-10 تداخل دارد (1 skipped) و 10-11 و 11-12 ساخته می‌شوند (2 created)
+    assert data["created_count"] == 2
+    assert data["skipped_overlap_count"] == 1
+    assert len(data["slots"]) == 2

@@ -38,6 +38,7 @@ class BookingRead(BaseModel):
     meeting_link: str | None = None
     payment_status: str = "FREE"
     amount_paid: int = 0
+    has_review: bool = False
     status: str
     created_at: datetime
     slot: TimeSlotRead | None = None

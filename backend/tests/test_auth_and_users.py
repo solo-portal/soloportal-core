@@ -74,3 +74,39 @@ def test_search_users_directory(client, two_users):
     assert q_res.status_code == 200
     assert len(q_res.json()) >= 1
     assert q_res.json()[0]["slug"] == two_users["host"]["slug"]
+
+
+def test_change_password_and_avatar_url(client, two_users):
+    host_h = two_users["host_headers"]
+    host_email = two_users["host"]["email"]
+
+    # ذخیره تصویر آواتار در پروفایل
+    avatar_res = client.put(
+        "/api/v1/users/me",
+        json={"avatar_url": "data:image/png;base64,iVBORw0KGgo="},
+        headers=host_h,
+    )
+    assert avatar_res.status_code == 200
+    assert avatar_res.json()["avatar_url"] == "data:image/png;base64,iVBORw0KGgo="
+
+    # رمز فعلی اشتباه -> 400
+    bad_pw = client.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": "WrongPassword!", "new_password": "NewPassword123!"},
+        headers=host_h,
+    )
+    assert bad_pw.status_code == 400
+
+    # تغییر موفق رمز عبور و ورود با رمز جدید
+    ok_pw = client.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": two_users["password"], "new_password": "NewPassword123!"},
+        headers=host_h,
+    )
+    assert ok_pw.status_code == 200
+
+    login_new = client.post(
+        "/api/v1/auth/login",
+        json={"email": host_email, "password": "NewPassword123!"},
+    )
+    assert login_new.status_code == 200

@@ -14,8 +14,10 @@ from app.crud.booking import (
 )
 from app.db.session import get_db
 from app.models.booking import Booking
+from app.models.review import Review
 from app.models.user import User
 from app.schemas.booking import BookingCreate, BookingMeetingLinkUpdate, BookingRead
+from app.schemas.review import ReviewCreate, ReviewRead
 from app.services.notifications import create_notification, send_email_safe
 
 router = APIRouter(prefix="/bookings", tags=["bookings"])
@@ -442,4 +444,76 @@ def cancel_unpaid_booking_sandbox(
         "message": "Unpaid booking aborted and time slot released.",
         "booking_id": cancelled.id,
         "status": cancelled.status,
+    }
+
+
+@router.post("/{booking_id}/review", response_model=ReviewRead, status_code=status.HTTP_201_CREATED)
+def submit_booking_review(
+    booking_id: int,
+    payload: ReviewCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """ثبت امتیاز (۱ تا ۵) و نظر مراجع برای یک رزرو فعال/انجام‌شده."""
+    booking = db.get(Booking, booking_id)
+    if not booking:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Booking not found.",
+        )
+
+    if booking.client_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the booking client can submit a review.",
+        )
+
+    if booking.status == "CANCELLED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot review a cancelled booking.",
+        )
+
+    if booking.review is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Review already submitted for this booking.",
+        )
+
+    host_id = booking.slot.user_id if booking.slot else None
+    if not host_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Host not found for this booking.",
+        )
+
+    review = Review(
+        booking_id=booking.id,
+        host_id=host_id,
+        client_id=current_user.id,
+        rating=payload.rating,
+        comment=payload.comment.strip() if payload.comment else None,
+    )
+    db.add(review)
+    db.commit()
+    db.refresh(review)
+
+    create_notification(
+        db,
+        user_id=host_id,
+        title="امتیاز و نظر جدید ثبت شد",
+        message=f"{booking.client_name} برای نوبت SP-{booking.id} امتیاز {payload.rating} ستاره ثبت کرد.",
+        notif_type="review_new",
+        booking_id=booking.id,
+    )
+
+    return {
+        "id": review.id,
+        "booking_id": review.booking_id,
+        "host_id": review.host_id,
+        "client_id": review.client_id,
+        "client_name": booking.client_name,
+        "rating": review.rating,
+        "comment": review.comment,
+        "created_at": review.created_at,
     }

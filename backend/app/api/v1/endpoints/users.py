@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.deps import get_current_user
 from app.crud.service import (
@@ -9,6 +10,7 @@ from app.crud.service import (
     update_service,
 )
 from app.crud.time_slot import (
+    create_bulk_time_slots,
     create_user_time_slot,
     delete_time_slot,
     get_available_slots_by_user_id,
@@ -22,11 +24,18 @@ from app.crud.user import (
     update_user,
 )
 from app.db.session import get_db
+from app.models.review import Review
 from app.models.service import Service
 from app.models.time_slot import TimeSlot
 from app.models.user import User
+from app.schemas.review import ReviewSummaryResponse
 from app.schemas.service import ServiceCreate, ServiceRead, ServiceUpdate
-from app.schemas.time_slot import TimeSlotCreate, TimeSlotRead
+from app.schemas.time_slot import (
+    TimeSlotBulkCreate,
+    TimeSlotBulkResult,
+    TimeSlotCreate,
+    TimeSlotRead,
+)
 from app.schemas.user import UserCreate, UserRead, UserUpdate
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -177,6 +186,55 @@ def create_slot_for_user(
     return create_user_time_slot(db, user_id=user.id, slot_in=slot_in)
 
 
+@router.post(
+    "/{slug}/slots/bulk",
+    response_model=TimeSlotBulkResult,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_bulk_slots_for_user(
+    slug: str,
+    bulk_in: TimeSlotBulkCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """ساخت دسته‌ای و تکرارشونده بازه‌های زمانی بر اساس برنامه هفتگی و خدمت انتخابی."""
+    user = get_user_by_slug(db, slug=slug.lower().strip())
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found.",
+        )
+    if user.id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not enough permissions to add time slots to this profile.",
+        )
+
+    service = db.get(Service, bulk_in.service_id)
+    if not service or service.user_id != user.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Service not found or does not belong to this user.",
+        )
+    if not service.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot create time slots for an inactive service.",
+        )
+
+    created_slots, skipped = create_bulk_time_slots(
+        db,
+        user_id=user.id,
+        duration_minutes=service.duration_minutes,
+        bulk_in=bulk_in,
+    )
+    return {
+        "created_count": len(created_slots),
+        "skipped_overlap_count": skipped,
+        "slots": created_slots,
+    }
+
+
 @router.get("/{slug}/slots", response_model=list[TimeSlotRead])
 def list_user_available_slots(
     slug: str,
@@ -264,3 +322,39 @@ def delete_user_slot(
         )
     delete_time_slot(db, slot=slot)
     return {"message": "Time slot deleted successfully."}
+
+
+@router.get("/{slug}/reviews", response_model=ReviewSummaryResponse)
+def list_user_reviews(slug: str, db: Session = Depends(get_db)):
+    """دریافت میانگین امتیاز و لیست نظرات ثبت‌شده برای یک متخصص."""
+    user = get_user_by_slug(db, slug=slug.lower().strip())
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    stmt = (
+        select(Review)
+        .options(joinedload(Review.booking), joinedload(Review.client))
+        .where(Review.host_id == user.id)
+        .order_by(Review.created_at.desc(), Review.id.desc())
+    )
+    reviews = list(db.scalars(stmt).all())
+    total = len(reviews)
+    avg = round(sum(r.rating for r in reviews) / total, 1) if total > 0 else 0.0
+    items = [
+        {
+            "id": r.id,
+            "booking_id": r.booking_id,
+            "host_id": r.host_id,
+            "client_id": r.client_id,
+            "client_name": (
+                r.booking.client_name
+                if r.booking and r.booking.client_name
+                else (r.client.full_name if r.client else "کاربر")
+            ),
+            "rating": r.rating,
+            "comment": r.comment,
+            "created_at": r.created_at,
+        }
+        for r in reviews
+    ]
+    return {"average_rating": avg, "total_reviews": total, "items": items}
