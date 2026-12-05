@@ -34,6 +34,7 @@ interface BookingResponse {
   id: number;
   status: string;
   meeting_link?: string | null;
+  payment_status?: string;
 }
 
 export default function DynamicBookingPage() {
@@ -70,10 +71,13 @@ export default function DynamicBookingPage() {
   // مودال الزام به لاگین
   const [showAuthModal, setShowAuthModal] = useState<boolean>(false);
 
-  // نتیجه تایید نهایی
+  // نتیجه تایید نهایی و درگاه آزمایشی
   const [confirmedBookingId, setConfirmedBookingId] = useState<number | null>(null);
   const [confirmedSlotSnapshot, setConfirmedSlotSnapshot] = useState<TimeSlotOption | null>(null);
   const [confirmedMeetingLink, setConfirmedMeetingLink] = useState<string>("");
+  const [confirmedPaymentStatus, setConfirmedPaymentStatus] = useState<string>("");
+  const [pendingPaymentBookingId, setPendingPaymentBookingId] = useState<number | null>(null);
+  const [isProcessingPayment, setIsProcessingPayment] = useState<boolean>(false);
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false);
 
   const formatPersianNumber = (num: number) => num.toLocaleString("fa-IR");
@@ -252,9 +256,15 @@ export default function DynamicBookingPage() {
 
       setConfirmedSlotSnapshot(selectedSlot);
       setConfirmedMeetingLink(created.meeting_link || selectedService.meeting_link || "");
-      setConfirmedBookingId(created.id || Math.floor(100 + Math.random() * 900));
       // حذف فوری اسلات رزروشده از لیست اسلات‌های آزاد در حافظه صفحه
       setSlots((prev) => prev.filter((s) => s.id !== selectedSlot.id));
+
+      if (created.payment_status === "PENDING") {
+        setPendingPaymentBookingId(created.id);
+      } else {
+        setConfirmedPaymentStatus(created.payment_status || "FREE");
+        setConfirmedBookingId(created.id || Math.floor(100 + Math.random() * 900));
+      }
     } catch (err: unknown) {
       setFormError(
         err instanceof Error ? err.message : "خطا در ثبت نوبت. لطفاً دوباره تلاش کنید."
@@ -266,10 +276,49 @@ export default function DynamicBookingPage() {
     }
   };
 
+  const handleSandboxPaySuccess = async () => {
+    if (!pendingPaymentBookingId) return;
+    setIsProcessingPayment(true);
+    setFormError("");
+    try {
+      await apiRequest(`/bookings/${pendingPaymentBookingId}/pay`, { method: "POST" }, true);
+      setConfirmedPaymentStatus("PAID");
+      setConfirmedBookingId(pendingPaymentBookingId);
+      setPendingPaymentBookingId(null);
+    } catch (err: unknown) {
+      setFormError(
+        err instanceof Error ? err.message : "خطا در تایید پرداخت آزمایشی."
+      );
+    } finally {
+      setIsProcessingPayment(false);
+    }
+  };
+
+  const handleSandboxPayCancel = async () => {
+    if (!pendingPaymentBookingId) return;
+    setIsProcessingPayment(true);
+    setFormError("");
+    try {
+      await apiRequest(`/bookings/${pendingPaymentBookingId}/pay/cancel`, { method: "POST" }, true);
+      setPendingPaymentBookingId(null);
+      setConfirmedSlotSnapshot(null);
+      fetchAvailableSlots();
+      setFormError("پرداخت در درگاه آزمایشی لغو شد و نوبت ثبت نگردید.");
+    } catch (err: unknown) {
+      setFormError(
+        err instanceof Error ? err.message : "خطا در انصراف از پرداخت."
+      );
+    } finally {
+      setIsProcessingPayment(false);
+    }
+  };
+
   const handleResetWizard = () => {
     setConfirmedBookingId(null);
     setConfirmedSlotSnapshot(null);
     setConfirmedMeetingLink("");
+    setConfirmedPaymentStatus("");
+    setPendingPaymentBookingId(null);
     setStep(1);
     setSelectedSlotId(null);
     setNotes("");
@@ -978,6 +1027,16 @@ export default function DynamicBookingPage() {
                     <span className="opacity-75">مبلغ:</span>
                     <strong>{formatPrice(selectedService.price)}</strong>
                   </div>
+                  <div className="flex justify-between">
+                    <span className="opacity-75">وضعیت پرداخت:</span>
+                    <strong className={confirmedPaymentStatus === "PAID" || confirmedPaymentStatus === "FREE" ? "text-emerald-400" : "text-amber-400"}>
+                      {confirmedPaymentStatus === "PAID"
+                        ? "پرداخت‌شده ✓"
+                        : confirmedPaymentStatus === "FREE" || selectedService.price === 0
+                        ? "رایگان"
+                        : "در انتظار پرداخت"}
+                    </strong>
+                  </div>
                   {confirmedMeetingLink && (
                     <div className="pt-2 border-t border-current/10 flex items-center justify-between gap-2">
                       <span className="opacity-75">لینک جلسه آنلاین:</span>
@@ -1091,6 +1150,85 @@ export default function DynamicBookingPage() {
                 }
               >
                 بازگشت به همین صفحه
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* مودال درگاه پرداخت آزمایشی (Sandbox) */}
+      {pendingPaymentBookingId !== null && selectedService && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div
+            className={
+              isDark
+                ? "max-w-md w-full p-6 rounded-3xl border bg-[#04222B] border-white/20 space-y-5 shadow-2xl text-right"
+                : "max-w-md w-full p-6 rounded-3xl border bg-white border-[#98D8D0] space-y-5 shadow-2xl text-right"
+            }
+          >
+            <div className="flex items-center justify-between border-b pb-3 border-current/10">
+              <div>
+                <h3 className="text-base font-extrabold">درگاه پرداخت آزمایشی (Sandbox)</h3>
+                <p className="text-[11px] opacity-70 mt-0.5">
+                  شبیه‌سازی پرداخت آنلاین پیش از تایید نهایی نوبت
+                </p>
+              </div>
+              <span className="text-[11px] px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-400 font-bold">
+                آزمایشی
+              </span>
+            </div>
+
+            <div
+              className={
+                isDark
+                  ? "p-4 rounded-2xl bg-white/5 border border-white/10 text-xs space-y-2"
+                  : "p-4 rounded-2xl bg-[#F2F8F6] border border-[#98D8D0]/40 text-xs space-y-2"
+              }
+            >
+              <div className="flex justify-between">
+                <span className="opacity-70">کد پیگیری:</span>
+                <strong dir="ltr">SP-{pendingPaymentBookingId}</strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="opacity-70">مشاور:</span>
+                <strong>{freelancer?.full_name}</strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="opacity-70">خدمت:</span>
+                <strong>{selectedService.title}</strong>
+              </div>
+              <div className="flex justify-between pt-2 border-t border-current/10">
+                <span className="opacity-70">مبلغ قابل پرداخت:</span>
+                <strong className="text-sm text-[#4FB8B4]">{formatPrice(selectedService.price)}</strong>
+              </div>
+            </div>
+
+            {formError && (
+              <p className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 px-3 py-2 rounded-xl">
+                {formError}
+              </p>
+            )}
+
+            <div className="flex flex-col sm:flex-row items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={isProcessingPayment}
+                onClick={handleSandboxPayCancel}
+                className={
+                  isDark
+                    ? "w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-semibold bg-rose-500/15 hover:bg-rose-500 text-rose-300 hover:text-white cursor-pointer transition"
+                    : "w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500 text-rose-600 hover:text-white cursor-pointer transition"
+                }
+              >
+                انصراف از پرداخت
+              </button>
+              <button
+                type="button"
+                disabled={isProcessingPayment}
+                onClick={handleSandboxPaySuccess}
+                className="w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white cursor-pointer transition shadow-md"
+              >
+                {isProcessingPayment ? "در حال پردازش..." : "پرداخت موفق (آزمایشی) ✓"}
               </button>
             </div>
           </div>
