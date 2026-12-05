@@ -47,6 +47,8 @@ interface BookingItem {
   status: "confirmed" | "cancelled" | string;
   notes?: string;
   meeting_link?: string | null;
+  payment_status?: string;
+  amount_paid?: number;
   host_name?: string;
   host_slug?: string;
   client?: {
@@ -572,6 +574,29 @@ export default function FreelancerDashboardPage() {
       setMyBookings((prev) => prev.filter((item) => item.id !== bookingId));
     } catch (err: unknown) {
       alert(err instanceof Error ? err.message : "خطا در حذف رزرو از تاریخچه");
+    }
+  };
+
+  const handlePayMyBookingSandbox = async (bookingId: number) => {
+    try {
+      const updated = await apiRequest<BookingItem>(
+        `/bookings/${bookingId}/pay`,
+        { method: "POST" },
+        true
+      );
+      setMyBookings((prev) =>
+        prev.map((item) =>
+          item.id === bookingId
+            ? {
+                ...item,
+                payment_status: updated.payment_status || "PAID",
+                amount_paid: updated.amount_paid ?? item.price,
+              }
+            : item
+        )
+      );
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "خطا در پرداخت آزمایشی نوبت");
     }
   };
 
@@ -1544,7 +1569,14 @@ export default function FreelancerDashboardPage() {
                             {getServiceTitleById(b.service_id, b.service_title)}
                           </td>
                           <td className="py-3.5 px-2 truncate" title={formatPrice(b.price)}>
-                            {formatPrice(b.price)}
+                            <div className="flex flex-col gap-0.5">
+                              <span>{formatPrice(b.price)}</span>
+                              {b.payment_status === "PAID" ? (
+                                <span className="text-[10px] text-emerald-400 font-semibold">پرداخت‌شده ✓</span>
+                              ) : b.payment_status === "PENDING" && b.status !== "cancelled" ? (
+                                <span className="text-[10px] text-amber-400 font-semibold">در انتظار پرداخت</span>
+                              ) : null}
+                            </div>
                           </td>
                           <td className="py-3.5 px-2 truncate" title={formatDateTime(b.start_time)}>
                             {formatDateTime(b.start_time)}
@@ -1554,6 +1586,15 @@ export default function FreelancerDashboardPage() {
                           </td>
                           <td className="py-3.5 px-2">
                             <div className="flex flex-wrap items-center gap-1.5">
+                              {b.payment_status === "PENDING" && b.status !== "cancelled" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handlePayMyBookingSandbox(b.id)}
+                                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer transition"
+                                >
+                                  پرداخت (آزمایشی)
+                                </button>
+                              )}
                               {b.meeting_link && b.status !== "cancelled" && (
                                 <a
                                   href={b.meeting_link}
@@ -2425,6 +2466,23 @@ export default function FreelancerDashboardPage() {
               <div className="flex justify-between">
                 <span className="opacity-70">زمان جلسه:</span>
                 <strong>{formatDateTime(selectedBooking.start_time)}</strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="opacity-70">وضعیت پرداخت:</span>
+                <strong
+                  className={
+                    selectedBooking.payment_status === "PAID" ||
+                    selectedBooking.payment_status === "FREE"
+                      ? "text-emerald-400"
+                      : "text-amber-400"
+                  }
+                >
+                  {selectedBooking.payment_status === "PAID"
+                    ? "پرداخت‌شده ✓"
+                    : selectedBooking.payment_status === "PENDING"
+                    ? "در انتظار پرداخت"
+                    : "رایگان"}
+                </strong>
               </div>
               {selectedBooking.notes && (
                 <div className="pt-2">

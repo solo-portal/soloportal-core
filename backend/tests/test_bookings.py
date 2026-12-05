@@ -52,7 +52,14 @@ def test_booking_auth_conflict_and_soft_cancel_history(client, two_users):
     assert b1.status_code == 201
     b1_id = b1.json()["id"]
     assert b1.json()["status"] == "CONFIRMED"
+    assert b1.json()["payment_status"] == "PENDING"
     assert b1.json()["meeting_link"] == "https://meet.google.com/abc-defg-hij"
+
+    # پرداخت آزمایشی (Sandbox) برای رزرو غیررایگان
+    paid = client.post(f"/api/v1/bookings/{b1_id}/pay", headers=client_h)
+    assert paid.status_code == 200
+    assert paid.json()["payment_status"] == "PAID"
+    assert paid.json()["amount_paid"] == 800000
 
     # ویرایش لینک جلسه توسط میزبان
     patched_link = client.patch(
@@ -134,3 +141,101 @@ def test_booking_auth_conflict_and_soft_cancel_history(client, two_users):
     assert mark_all.status_code == 200
     host_notifs_after = client.get("/api/v1/notifications", headers=host_h).json()
     assert host_notifs_after["unread_count"] == 0
+
+
+def test_unauthorized_third_party_and_pay_cancel(client, two_users):
+    import uuid
+
+    slug = two_users["host"]["slug"]
+    host_h = two_users["host_headers"]
+    client_h = two_users["client_headers"]
+
+    # ثبت‌نام و ورود کاربر سوم (شخص ثالث غیرمجاز)
+    stranger_email = f"stranger_{uuid.uuid4().hex[:8]}@example.com"
+    stranger_slug = f"stranger-{uuid.uuid4().hex[:8]}"
+    reg = client.post(
+        "/api/v1/users",
+        json={
+            "email": stranger_email,
+            "full_name": "کاربر ثالث",
+            "slug": stranger_slug,
+            "password": "StrongPassword123!",
+        },
+    )
+    assert reg.status_code == 201
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": stranger_email, "password": "StrongPassword123!"},
+    )
+    assert login.status_code == 200
+    stranger_h = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    # تعریف خدمت پولی و بازه زمانی توسط میزبان
+    srv = client.post(
+        f"/api/v1/users/{slug}/services",
+        json={"title": "مشاوره تخصصی", "duration_minutes": 30, "price": 500000},
+        headers=host_h,
+    ).json()
+    start = datetime.now(timezone.utc) + timedelta(days=10)
+    slot = client.post(
+        f"/api/v1/users/{slug}/slots",
+        json={
+            "service_id": srv["id"],
+            "start_time": start.isoformat(),
+            "end_time": (start + timedelta(minutes=30)).isoformat(),
+        },
+        headers=host_h,
+    ).json()
+
+    # رزرو توسط مراجع
+    booking = client.post(
+        "/api/v1/bookings",
+        json={
+            "slot_id": slot["id"],
+            "service_id": srv["id"],
+            "client_name": two_users["client"]["full_name"],
+            "client_email": two_users["client"]["email"],
+            "client_phone": "09120001122",
+        },
+        headers=client_h,
+    )
+    assert booking.status_code == 201
+    b_id = booking.json()["id"]
+    assert booking.json()["payment_status"] == "PENDING"
+
+    # کاربر ثالث نباید بتواند روی رزرو یا اعلان‌های دیگران تغییری ایجاد کند
+    assert client.delete(f"/api/v1/bookings/{b_id}", headers=stranger_h).status_code == 403
+    assert client.post(f"/api/v1/bookings/{b_id}/pay", headers=stranger_h).status_code == 403
+    assert (
+        client.patch(
+            f"/api/v1/bookings/{b_id}/meeting-link",
+            json={"meeting_link": "https://meet.google.com/fake"},
+            headers=stranger_h,
+        ).status_code
+        == 403
+    )
+    assert client.delete(f"/api/v1/bookings/{b_id}/history", headers=stranger_h).status_code == 403
+
+    host_notifs = client.get("/api/v1/notifications", headers=host_h).json()["items"]
+    assert len(host_notifs) >= 1
+    notif_id = host_notifs[0]["id"]
+    assert client.patch(f"/api/v1/notifications/{notif_id}/read", headers=stranger_h).status_code == 404
+
+    # انصراف از پرداخت در درگاه آزمایشی -> لغو فوری و آزاد شدن اسلات
+    abort_pay = client.post(f"/api/v1/bookings/{b_id}/pay/cancel", headers=client_h)
+    assert abort_pay.status_code == 200
+    assert abort_pay.json()["status"] == "CANCELLED"
+
+    # اسلات آزاد شده و مراجع می‌تواند دوباره آن را رزرو کند
+    rebook = client.post(
+        "/api/v1/bookings",
+        json={
+            "slot_id": slot["id"],
+            "service_id": srv["id"],
+            "client_name": two_users["client"]["full_name"],
+            "client_email": two_users["client"]["email"],
+            "client_phone": "09120001122",
+        },
+        headers=client_h,
+    )
+    assert rebook.status_code == 201

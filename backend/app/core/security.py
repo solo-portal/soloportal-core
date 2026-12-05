@@ -2,13 +2,15 @@ from datetime import datetime, timedelta, timezone
 from passlib.context import CryptContext
 from jose import jwt
 
+from app.core.config import settings
+
 # تنظیمات هش پسورد
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
-# تنظیمات توکن JWT (در پروژه‌های واقعی این موارد را در .env قرار می‌دهیم)
-SECRET_KEY = "soloportal_super_secret_key_change_in_production"
+# تنظیمات توکن JWT خوانده‌شده از متغیرهای محیطی (.env)
+SECRET_KEY = settings.SECRET_KEY
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24  # اعتبار 24 ساعته توکن
+ACCESS_TOKEN_EXPIRE_MINUTES = settings.ACCESS_TOKEN_EXPIRE_MINUTES
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:

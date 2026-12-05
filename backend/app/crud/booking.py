@@ -23,8 +23,10 @@ def create_booking(
     if client_id is not None and slot.user_id == client_id:
         raise ValueError("SELF_BOOKING")
 
-    # ۴. ثبت رزرو (کپی خودکار لینک جلسه از خدمت در صورت وجود)
+    # ۴. ثبت رزرو (کپی خودکار لینک جلسه از خدمت و تعیین وضعیت پرداخت اولیه)
     default_meeting_link = slot.service.meeting_link if slot.service else None
+    service_price = slot.service.price if slot.service else 0
+    initial_payment_status = "PENDING" if service_price > 0 else "FREE"
     db_booking = Booking(
         slot_id=booking_in.slot_id,
         service_id=booking_in.service_id,
@@ -34,6 +36,8 @@ def create_booking(
         client_phone=booking_in.client_phone.strip(),
         notes=booking_in.notes.strip() if booking_in.notes else None,
         meeting_link=default_meeting_link,
+        payment_status=initial_payment_status,
+        amount_paid=0,
         status="CONFIRMED",
     )
 

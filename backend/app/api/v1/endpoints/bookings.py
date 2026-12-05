@@ -357,3 +357,89 @@ def update_booking_meeting_link(
     db.commit()
     db.refresh(booking)
     return booking
+
+
+@router.post("/{booking_id}/pay", response_model=BookingRead)
+def pay_booking_sandbox(
+    booking_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """شبیه‌سازی پرداخت موفق در درگاه آزمایشی (Sandbox) برای رزروهای غیررایگان."""
+    booking = db.get(Booking, booking_id)
+    if not booking:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Booking not found.",
+        )
+
+    if booking.client_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the booking client can complete payment.",
+        )
+
+    if booking.status == "CANCELLED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot pay for a cancelled booking.",
+        )
+
+    if booking.payment_status != "PENDING":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Booking is already paid or free.",
+        )
+
+    price = booking.slot.service.price if booking.slot and booking.slot.service else 0
+    booking.payment_status = "PAID"
+    booking.amount_paid = price
+    db.add(booking)
+    db.commit()
+    db.refresh(booking)
+
+    if booking.slot and booking.slot.user_id:
+        create_notification(
+            db,
+            user_id=booking.slot.user_id,
+            title="پرداخت نوبت انجام شد",
+            message=f"پرداخت نوبت SP-{booking.id} توسط {booking.client_name} با موفقیت انجام شد.",
+            notif_type="payment_paid",
+            booking_id=booking.id,
+        )
+
+    return booking
+
+
+@router.post("/{booking_id}/pay/cancel", status_code=status.HTTP_200_OK)
+def cancel_unpaid_booking_sandbox(
+    booking_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """انصراف از پرداخت در درگاه آزمایشی: لغو فوری رزرو پرداخت‌نشده و آزادسازی بازه زمانی."""
+    booking = db.get(Booking, booking_id)
+    if not booking:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Booking not found.",
+        )
+
+    if booking.client_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the booking client can cancel unpaid checkout.",
+        )
+
+    if booking.payment_status != "PENDING" or booking.status != "CONFIRMED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only pending unpaid bookings can be aborted at checkout.",
+        )
+
+    cancelled = cancel_booking(db, booking)
+    return {
+        "message": "Unpaid booking aborted and time slot released.",
+        "booking_id": cancelled.id,
+        "status": cancelled.status,
+    }
