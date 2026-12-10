@@ -70,7 +70,11 @@ def get_host_bookings(db: Session, host_user_id: int) -> list[Booking]:
     stmt = (
         select(Booking)
         .join(TimeSlot, Booking.slot_id == TimeSlot.id)
-        .options(joinedload(Booking.slot).joinedload(TimeSlot.service))
+        .options(
+            joinedload(Booking.slot).joinedload(TimeSlot.service),
+            joinedload(Booking.client),
+            joinedload(Booking.review),
+        )
         .where(TimeSlot.user_id == host_user_id)
         .order_by(TimeSlot.start_time.asc())
     )

@@ -307,7 +307,7 @@ export default function HomePage() {
 
         <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
           <a
-            href={authUser?.slug ? `/book/${authUser.slug}` : "/prototype"}
+            href={authUser?.slug ? `/book/${authUser.slug}?preview=1` : "/prototype"}
             className="font-bold px-7 py-3.5 rounded-2xl flex items-center gap-2.5 bg-[#1D8B94] hover:bg-[#4FB8B4] text-white shadow-lg transition"
           >
             <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -776,8 +776,8 @@ export default function HomePage() {
             <a href="/login?mode=register" className={isDark ? "text-[#98D8D0] hover:text-white transition" : "text-[#1D8B94] hover:text-[#04222B] transition"}>
               ثبت‌نام
             </a>
-            <a href="/book/shaghayegh" className={isDark ? "text-[#98D8D0] hover:text-white transition" : "text-[#1D8B94] hover:text-[#04222B] transition"}>
-              پورتال عمومی
+            <a href="/book" className={isDark ? "text-[#98D8D0] hover:text-white transition" : "text-[#1D8B94] hover:text-[#04222B] transition"}>
+              جستجوی متخصصان
             </a>
           </div>
         </div>

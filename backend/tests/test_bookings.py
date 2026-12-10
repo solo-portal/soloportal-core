@@ -55,6 +55,10 @@ def test_booking_auth_conflict_and_soft_cancel_history(client, two_users):
     assert b1.json()["payment_status"] == "PENDING"
     assert b1.json()["meeting_link"] == "https://meet.google.com/abc-defg-hij"
 
+    # تا قبل از پرداخت، درآمد واقعی صفر است
+    pre_pay_stats = client.get("/api/v1/bookings/host/stats", headers=host_h).json()
+    assert pre_pay_stats["total_revenue"] == 0
+
     # پرداخت آزمایشی (Sandbox) برای رزرو غیررایگان
     paid = client.post(f"/api/v1/bookings/{b1_id}/pay", headers=client_h)
     assert paid.status_code == 200
@@ -78,6 +82,8 @@ def test_booking_auth_conflict_and_soft_cancel_history(client, two_users):
     stats = client.get("/api/v1/bookings/host/stats", headers=host_h).json()
     assert stats["total_bookings"] == 1
     assert stats["total_revenue"] == 800000
+    assert stats["platform_fee"] == 40000
+    assert stats["net_revenue"] == 760000
     assert stats["active_clients"] == 1
 
     # ۶. درخواست لغو دو مرحله‌ای با قابلیت بازگشت تا قبل از تایید طرف مقابل

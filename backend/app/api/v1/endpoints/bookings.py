@@ -111,12 +111,18 @@ def get_host_dashboard_stats(
     active_statuses = ("CONFIRMED", "CANCEL_PENDING_HOST", "CANCEL_PENDING_CLIENT")
     confirmed = [b for b in bookings if b.status in active_statuses]
     upcoming = [b for b in confirmed if b.slot and b.slot.start_time >= now]
-    total_revenue = sum(b.slot.service.price for b in confirmed if b.slot and b.slot.service)
+    total_revenue = sum(
+        b.amount_paid for b in confirmed if b.payment_status == "PAID"
+    )
+    platform_fee = round(total_revenue * 0.05)
+    net_revenue = total_revenue - platform_fee
     unique_clients = len({b.client_email for b in confirmed})
     return {
         "total_bookings": len(confirmed),
         "upcoming_bookings": len(upcoming),
         "total_revenue": total_revenue,
+        "platform_fee": platform_fee,
+        "net_revenue": net_revenue,
         "active_clients": unique_clients,
     }
 

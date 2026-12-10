@@ -1,11 +1,23 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+import re
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+SLUG_PATTERN = re.compile(r"^[a-z0-9-]+$")
+
+
+def _validate_slug_value(v: str | None) -> str | None:
+    if v is None:
+        return None
+    normalized = v.lower().strip()
+    if len(normalized) < 2 or not SLUG_PATTERN.match(normalized):
+        raise ValueError("Slug must contain only lowercase English letters, numbers, and hyphens.")
+    return normalized
 
 
 class UserBase(BaseModel):
     email: EmailStr
     full_name: str
-    slug: str
+    slug: str = Field(..., min_length=2, max_length=100)
     headline: str | None = Field(default=None, max_length=200)
     bio: str | None = None
     avatar_url: str | None = None
@@ -13,7 +25,14 @@ class UserBase(BaseModel):
 
 
 class UserCreate(UserBase):
-    password: str
+    password: str = Field(..., min_length=6, max_length=128)
+
+    @field_validator("slug")
+    @classmethod
+    def validate_slug(cls, v: str) -> str:
+        res = _validate_slug_value(v)
+        assert res is not None
+        return res
 
 
 class UserUpdate(BaseModel):
@@ -23,6 +42,11 @@ class UserUpdate(BaseModel):
     bio: str | None = None
     avatar_url: str | None = None
     phone_number: str | None = Field(default=None, max_length=20)
+
+    @field_validator("slug")
+    @classmethod
+    def validate_slug(cls, v: str | None) -> str | None:
+        return _validate_slug_value(v)
 
 
 class UserRead(UserBase):

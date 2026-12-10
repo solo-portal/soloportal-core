@@ -13,6 +13,7 @@ type DashboardTab =
   | "overview"
   | "bookings"
   | "my-bookings"
+  | "customers"
   | "services"
   | "schedule"
   | "profile";
@@ -32,7 +33,20 @@ interface HostStats {
   total_bookings: number;
   upcoming_bookings: number;
   total_revenue: number;
+  platform_fee?: number;
+  net_revenue?: number;
   active_clients: number;
+}
+
+interface CustomerSummary {
+  key: string;
+  client_name: string;
+  client_email: string;
+  client_phone: string;
+  total_sessions: number;
+  confirmed_sessions: number;
+  total_paid: number;
+  last_session: string;
 }
 
 interface BookingItem {
@@ -154,6 +168,7 @@ export default function FreelancerDashboardPage() {
   const [myBookings, setMyBookings] = useState<BookingItem[]>([]);
   const [bookingFilter, setBookingFilter] = useState<"all" | "confirmed" | "cancelled">("all");
   const [selectedBooking, setSelectedBooking] = useState<BookingItem | null>(null);
+  const [customerSearch, setCustomerSearch] = useState<string>("");
   const [bookingToCancel, setBookingToCancel] = useState<{
     booking: BookingItem;
     mode: "host" | "client";
@@ -328,6 +343,7 @@ export default function FreelancerDashboardPage() {
       tabParam === "overview" ||
       tabParam === "bookings" ||
       tabParam === "my-bookings" ||
+      tabParam === "customers" ||
       tabParam === "services" ||
       tabParam === "schedule" ||
       tabParam === "profile"
@@ -992,6 +1008,62 @@ export default function FreelancerDashboardPage() {
     return found ? found.title : `سرویس #${serviceId}`;
   };
 
+  const getServicePriceById = (serviceId: number, fallback?: number) => {
+    if (fallback !== undefined && fallback !== null) return fallback;
+    const found = services.find((s) => s.id === serviceId);
+    return found ? found.price : 0;
+  };
+
+  // استخراج لیست یکتای مشتریان از رزروهای واقعی دریافتی میزبان
+  const customersList: CustomerSummary[] = Object.values(
+    bookings.reduce<Record<string, CustomerSummary>>((acc, b) => {
+      const key = (b.client_email || b.client_phone || b.client_name || String(b.id))
+        .trim()
+        .toLowerCase();
+      const paidAmount =
+        b.payment_status === "PAID"
+          ? b.amount_paid ?? getServicePriceById(b.service_id, b.price)
+          : 0;
+      const isActive = b.status === "confirmed" || b.status.startsWith("cancel_pending_");
+
+      if (!acc[key]) {
+        acc[key] = {
+          key,
+          client_name: b.client_name || "مراجع",
+          client_email: b.client_email || "—",
+          client_phone: b.client_phone || "—",
+          total_sessions: 1,
+          confirmed_sessions: isActive ? 1 : 0,
+          total_paid: paidAmount,
+          last_session: b.start_time,
+        };
+      } else {
+        acc[key].total_sessions += 1;
+        if (isActive) {
+          acc[key].confirmed_sessions += 1;
+        }
+        acc[key].total_paid += paidAmount;
+        if (
+          b.start_time &&
+          (!acc[key].last_session || new Date(b.start_time) > new Date(acc[key].last_session))
+        ) {
+          acc[key].last_session = b.start_time;
+        }
+      }
+      return acc;
+    }, {})
+  );
+
+  const filteredCustomers = customersList.filter((c) => {
+    const q = customerSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      c.client_name.toLowerCase().includes(q) ||
+      c.client_email.toLowerCase().includes(q) ||
+      c.client_phone.toLowerCase().includes(q)
+    );
+  });
+
   const filteredBookings = bookings.filter((b) => {
     if (bookingFilter === "all") return true;
     if (bookingFilter === "confirmed") {
@@ -1222,9 +1294,17 @@ export default function FreelancerDashboardPage() {
                   : "flex items-center gap-3 pb-4 border-b border-[#98D8D0]/40"
               }
             >
-              <div className="w-11 h-11 rounded-2xl bg-[#1D8B94] text-white font-bold flex items-center justify-center shrink-0">
-                {userName ? userName.charAt(0) : "س"}
-              </div>
+              {profileAvatarUrl ? (
+                <img
+                  src={profileAvatarUrl}
+                  alt={userName || "آواتار"}
+                  className="w-11 h-11 rounded-2xl object-cover shrink-0 border border-white/15"
+                />
+              ) : (
+                <div className="w-11 h-11 rounded-2xl bg-[#1D8B94] text-white font-bold flex items-center justify-center shrink-0">
+                  {userName ? userName.charAt(0) : "س"}
+                </div>
+              )}
               <div className="text-right overflow-hidden">
                 <div className={isDark ? "font-bold text-sm text-white truncate" : "font-bold text-sm text-[#04222B] truncate"}>
                   {userName || "در حال بارگذاری..."}
@@ -1293,6 +1373,26 @@ export default function FreelancerDashboardPage() {
                 </span>
                 <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/20">
                   {formatPersianNumber(myBookings.length)}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab("customers")}
+                className={
+                  activeTab === "customers"
+                    ? "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] text-white shadow cursor-pointer flex items-center justify-between transition"
+                    : isDark
+                    ? "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#E2F4F0]/80 hover:bg-white/10 cursor-pointer flex items-center justify-between transition"
+                    : "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#0A3D4A] hover:bg-[#E2F4F0] cursor-pointer flex items-center justify-between transition"
+                }
+              >
+                <span className="flex items-center gap-2.5">
+                  <span>👥</span>
+                  <span>لیست مشتریان</span>
+                </span>
+                <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/20">
+                  {formatPersianNumber(customersList.length)}
                 </span>
               </button>
 
@@ -1422,11 +1522,13 @@ export default function FreelancerDashboardPage() {
                       : "p-5 rounded-3xl border bg-white/90 border-white text-right space-y-2 shadow-md"
                   }
                 >
-                  <span className="text-xs opacity-75">درآمد کل</span>
+                  <span className="text-xs opacity-75">درآمد کل (پرداخت‌شده)</span>
                   <div className={isDark ? "text-2xl font-extrabold text-white" : "text-2xl font-extrabold text-[#04222B]"}>
                     {formatPersianNumber(stats.total_revenue || 0)}
                   </div>
-                  <span className="text-[11px] text-emerald-400 block">تومان</span>
+                  <span className="text-[11px] text-emerald-400 block">
+                    تومان {stats.net_revenue !== undefined ? `(خالص ۹۵٪: ${formatPersianNumber(stats.net_revenue)})` : ""}
+                  </span>
                 </div>
 
                 <div
@@ -1438,7 +1540,7 @@ export default function FreelancerDashboardPage() {
                 >
                   <span className="text-xs opacity-75">مشتریان فعال</span>
                   <div className={isDark ? "text-2xl font-extrabold text-white" : "text-2xl font-extrabold text-[#04222B]"}>
-                    {formatPersianNumber(stats.active_clients || 0)} نفر
+                    {formatPersianNumber(stats.active_clients || customersList.length)} نفر
                   </div>
                   <span className="text-[11px] opacity-70 block">مراجعان یکتا</span>
                 </div>
@@ -1613,7 +1715,14 @@ export default function FreelancerDashboardPage() {
                             {formatDateTime(b.start_time)}
                           </td>
                           <td className="py-3.5 px-2 truncate">
-                            {renderBookingStatusBadge(b.status)}
+                            <div className="flex flex-col items-start gap-1">
+                              {renderBookingStatusBadge(b.status)}
+                              {b.payment_status === "PAID" ? (
+                                <span className="text-[10px] text-emerald-400 font-semibold">پرداخت‌شده ✓</span>
+                              ) : b.payment_status === "PENDING" && b.status !== "cancelled" ? (
+                                <span className="text-[10px] text-amber-400 font-semibold">در انتظار پرداخت</span>
+                              ) : null}
+                            </div>
                           </td>
                           <td className="py-3.5 px-2">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -1848,6 +1957,99 @@ export default function FreelancerDashboardPage() {
                                 </button>
                               )}
                             </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* تب: لیست مشتریان و تاریخچه مراجعان */}
+          {activeTab === "customers" && (
+            <div
+              className={
+                isDark
+                  ? "p-6 rounded-3xl border bg-[#04222B]/75 border-white/15 space-y-5 shadow-xl"
+                  : "p-6 rounded-3xl border bg-white/90 border-white space-y-5 shadow-md"
+              }
+            >
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="text-right">
+                  <h1 className={isDark ? "text-xl font-extrabold text-white" : "text-xl font-extrabold text-[#04222B]"}>
+                    لیست مشتریان و مراجعان
+                  </h1>
+                  <p className="text-xs opacity-75 mt-1">
+                    مشاهده اطلاعات تماس، تعداد جلسات و مجموع پرداخت‌های ثبت‌شده هر مراجع
+                  </p>
+                </div>
+
+                <input
+                  type="text"
+                  value={customerSearch}
+                  onChange={(e) => setCustomerSearch(e.target.value)}
+                  placeholder="جستجو نام، ایمیل یا موبایل..."
+                  className={
+                    isDark
+                      ? "w-full sm:w-64 px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs text-white placeholder:text-white/40 focus:outline-none focus:border-[#4FB8B4]"
+                      : "w-full sm:w-64 px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs text-[#04222B] placeholder:text-[#04222B]/40 focus:outline-none focus:border-[#1D8B94]"
+                  }
+                />
+              </div>
+
+              {filteredCustomers.length === 0 ? (
+                <p className="text-xs opacity-70 py-8 text-center">
+                  {customersList.length === 0
+                    ? "هنوز هیچ مراجعی برای شما نوبت رزرو نکرده است."
+                    : "مشتری با این مشخصات پیدا نشد."}
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full table-fixed text-right text-xs sm:text-sm">
+                    <thead>
+                      <tr className={isDark ? "border-b border-white/10 text-[#98D8D0]/80" : "border-b border-[#98D8D0]/40 text-[#0A3D4A]/80"}>
+                        <th className="w-36 py-3 px-2 font-semibold truncate">نام مراجع</th>
+                        <th className="w-48 py-3 px-2 font-semibold truncate">ایمیل</th>
+                        <th className="w-32 py-3 px-2 font-semibold truncate">شماره تماس</th>
+                        <th className="w-28 py-3 px-2 font-semibold truncate">جلسات فعال</th>
+                        <th className="w-36 py-3 px-2 font-semibold truncate">مجموع پرداخت</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {filteredCustomers.map((c) => (
+                        <tr key={c.key} className={isDark ? "hover:bg-white/5" : "hover:bg-[#E2F4F0]/50"}>
+                          <td className="py-3.5 px-2 font-bold truncate" title={c.client_name}>
+                            {c.client_name}
+                          </td>
+                          <td
+                            dir="ltr"
+                            className={
+                              isDark
+                                ? "py-3.5 px-2 text-xs text-[#98D8D0] truncate text-right"
+                                : "py-3.5 px-2 text-xs text-[#1D8B94] truncate text-right"
+                            }
+                            title={c.client_email}
+                          >
+                            {c.client_email}
+                          </td>
+                          <td dir="ltr" className="py-3.5 px-2 text-xs truncate text-right" title={c.client_phone}>
+                            {c.client_phone}
+                          </td>
+                          <td className="py-3.5 px-2 truncate">
+                            <span
+                              className={
+                                isDark
+                                  ? "px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#1D8B94]/25 text-[#98D8D0]"
+                                  : "px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#1D8B94]/10 text-[#1D8B94]"
+                              }
+                            >
+                              {formatPersianNumber(c.confirmed_sessions)} جلسه
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-2 font-bold text-emerald-400 truncate" title={formatPrice(c.total_paid)}>
+                            {formatPrice(c.total_paid)}
                           </td>
                         </tr>
                       ))}
@@ -2638,7 +2840,11 @@ export default function FreelancerDashboardPage() {
                           <input
                             type="text"
                             value={profileSlug}
-                            onChange={(e) => setProfileSlug(e.target.value)}
+                            onChange={(e) =>
+                              setProfileSlug(
+                                e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "")
+                              )
+                            }
                             placeholder="your-name"
                             className={
                               isDark

@@ -392,14 +392,14 @@ function LoginFormContent() {
             }
           >
             <a
-              href="/book/shaghayegh"
+              href="/book"
               className={
                 isDark
                   ? "text-xs text-[#98D8D0] hover:text-white underline underline-offset-4 transition"
                   : "text-xs text-[#1D8B94] hover:text-[#04222B] underline underline-offset-4 transition"
               }
             >
-              حالت آزمایشی: ورود مستقیم به پورتال رزرو مهمان
+              مشاهده لیست متخصصان و رزرو نوبت
             </a>
           </div>
         </div>

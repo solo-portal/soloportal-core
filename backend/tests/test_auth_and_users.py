@@ -110,3 +110,11 @@ def test_change_password_and_avatar_url(client, two_users):
         json={"email": host_email, "password": "NewPassword123!"},
     )
     assert login_new.status_code == 200
+
+    # اسلاگ نامعتبر (دارای فاصله یا حروف غیرمجاز) باید رد شود -> 422
+    bad_slug = client.put(
+        "/api/v1/users/me",
+        json={"slug": "invalid slug!"},
+        headers=host_h,
+    )
+    assert bad_slug.status_code == 422
