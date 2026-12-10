@@ -319,9 +319,9 @@ export default function DynamicBookingPage() {
     setFormError("");
     try {
       await apiRequest(`/bookings/${pendingPaymentBookingId}/pay/cancel`, { method: "POST" }, true);
+      await fetchAvailableSlots();
       setPendingPaymentBookingId(null);
       setConfirmedSlotSnapshot(null);
-      fetchAvailableSlots();
       setFormError("پرداخت در درگاه آزمایشی لغو شد و نوبت ثبت نگردید.");
     } catch (err: unknown) {
       setFormError(
