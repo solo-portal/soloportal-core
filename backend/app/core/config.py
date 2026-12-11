@@ -15,9 +15,9 @@ class Settings(BaseSettings):
     DATABASE_USER: str | None = None
     DATABASE_PASSWORD: str | None = None
 
-    # تنظیمات امنیت و JWT
+    # تنظیمات امنیت و JWT (اعتبار پیش‌فرض توکن: ۷ روز)
     SECRET_KEY: str = "soloportal_super_secret_key_change_in_production"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7
 
     # دامنه‌های مجاز CORS (با کاما جدا شوند)
     CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"

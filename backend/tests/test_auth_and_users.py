@@ -69,11 +69,40 @@ def test_search_users_directory(client, two_users):
     assert all_res.status_code == 200
     assert any(u["slug"] == two_users["host"]["slug"] for u in all_res.json())
 
-    # جستجو بر اساس اسلاگ یا عنوان تخصصی
+    # جستجو بر اساس اسلاگ یا عنوان تخصصی و وجود فیلدهای وضعیت
     q_res = client.get(f"/api/v1/users?q={two_users['host']['slug']}")
     assert q_res.status_code == 200
     assert len(q_res.json()) >= 1
-    assert q_res.json()[0]["slug"] == two_users["host"]["slug"]
+    host_item = q_res.json()[0]
+    assert host_item["slug"] == two_users["host"]["slug"]
+    assert host_item["active_services_count"] == 0
+    assert host_item["available_slots_count"] == 0
+    assert host_item["next_available_slot"] is None
+
+    # ساخت خدمت و اسلات و بررسی به‌روز شدن شمارنده‌های دایرکتوری
+    host_slug = two_users["host"]["slug"]
+    svc = client.post(
+        f"/api/v1/users/{host_slug}/services",
+        json={"title": "مشاوره", "duration_minutes": 30, "price": 100000},
+        headers=two_users["host_headers"],
+    )
+    assert svc.status_code == 201
+    slot = client.post(
+        f"/api/v1/users/{host_slug}/slots",
+        json={
+            "service_id": svc.json()["id"],
+            "start_time": "2027-01-10T10:00:00Z",
+            "end_time": "2027-01-10T10:30:00Z",
+        },
+        headers=two_users["host_headers"],
+    )
+    assert slot.status_code == 201
+
+    q_after = client.get(f"/api/v1/users?q={two_users['host']['slug']}")
+    assert q_after.status_code == 200
+    assert q_after.json()[0]["active_services_count"] == 1
+    assert q_after.json()[0]["available_slots_count"] == 1
+    assert q_after.json()[0]["next_available_slot"] is not None
 
 
 def test_change_password_and_avatar_url(client, two_users):

@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useLayoutEffect, useEffect, useCallback } from "react";
+import { useState, useLayoutEffect, useEffect, useCallback, useMemo } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, ApiError } from "@/lib/api";
 
 interface FreelancerProfile {
   id: number;
@@ -75,6 +75,7 @@ export default function DynamicBookingPage() {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [selectedServiceId, setSelectedServiceId] = useState<number | null>(null);
   const [selectedSlotId, setSelectedSlotId] = useState<number | null>(null);
+  const [selectedDayKey, setSelectedDayKey] = useState<string>("");
 
   // فیلدهای فرم مراجع
   const [clientName, setClientName] = useState<string>("");
@@ -114,6 +115,66 @@ export default function DynamicBookingPage() {
       return isoString;
     }
   };
+
+  const getSlotDayKey = (isoString: string) => {
+    try {
+      return new Intl.DateTimeFormat("en-CA", {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        timeZone: "Asia/Tehran",
+      }).format(new Date(isoString));
+    } catch {
+      return isoString.slice(0, 10);
+    }
+  };
+
+  const formatSlotDayLabel = (isoString: string) => {
+    try {
+      return new Date(isoString).toLocaleDateString("fa-IR", {
+        weekday: "long",
+        month: "long",
+        day: "numeric",
+        timeZone: "Asia/Tehran",
+      });
+    } catch {
+      return isoString;
+    }
+  };
+
+  const formatSlotTimeOnly = (isoString: string) => {
+    try {
+      return new Date(isoString).toLocaleTimeString("fa-IR", {
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZone: "Asia/Tehran",
+      });
+    } catch {
+      return isoString;
+    }
+  };
+
+  const dayGroups = useMemo(() => {
+    const groups: { key: string; label: string; slots: TimeSlotOption[] }[] = [];
+    const map = new Map<string, { key: string; label: string; slots: TimeSlotOption[] }>();
+    for (const slot of slots) {
+      const key = getSlotDayKey(slot.start_time);
+      let grp = map.get(key);
+      if (!grp) {
+        grp = { key, label: formatSlotDayLabel(slot.start_time), slots: [] };
+        map.set(key, grp);
+        groups.push(grp);
+      }
+      grp.slots.push(slot);
+    }
+    return groups;
+  }, [slots]);
+
+  const activeDayKey =
+    selectedDayKey && dayGroups.some((g) => g.key === selectedDayKey)
+      ? selectedDayKey
+      : dayGroups[0]?.key || "";
+  const activeDayGroup = dayGroups.find((g) => g.key === activeDayKey) || null;
 
   const [loggedInUser, setLoggedInUser] = useState<{
     id?: number;
@@ -285,6 +346,13 @@ export default function DynamicBookingPage() {
         setConfirmedBookingId(created.id || Math.floor(100 + Math.random() * 900));
       }
     } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 401) {
+        setIsLoggedIn(false);
+        setLoggedInUser(null);
+        setShowAuthModal(true);
+        setFormError("نشست کاربری شما منقضی شده است؛ لطفاً دوباره وارد شوید.");
+        return;
+      }
       setFormError(
         err instanceof Error ? err.message : "خطا در ثبت نوبت. لطفاً دوباره تلاش کنید."
       );
@@ -305,6 +373,11 @@ export default function DynamicBookingPage() {
       setConfirmedBookingId(pendingPaymentBookingId);
       setPendingPaymentBookingId(null);
     } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 401) {
+        setIsLoggedIn(false);
+        setLoggedInUser(null);
+        setShowAuthModal(true);
+      }
       setFormError(
         err instanceof Error ? err.message : "خطا در تایید پرداخت آزمایشی."
       );
@@ -826,26 +899,73 @@ export default function DynamicBookingPage() {
                       در حال حاضر هیچ بازه زمانی آزادی برای این خدمت ثبت نشده است.
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {slots.map((slot) => {
-                        const isSelected = selectedSlotId === slot.id;
-                        return (
-                          <button
-                            key={slot.id}
-                            type="button"
-                            onClick={() => setSelectedSlotId(slot.id)}
-                            className={
-                              isSelected
-                                ? "p-3.5 rounded-2xl text-xs font-bold bg-[#1D8B94] text-white border border-[#4FB8B4] shadow-md cursor-pointer text-right transition"
-                                : isDark
-                                ? "p-3.5 rounded-2xl text-xs font-medium bg-white/5 hover:bg-white/15 text-[#98D8D0] border border-white/10 cursor-pointer text-right transition"
-                                : "p-3.5 rounded-2xl text-xs font-medium bg-white hover:bg-[#E2F4F0] text-[#1D8B94] border border-[#98D8D0]/50 cursor-pointer text-right transition"
-                            }
-                          >
-                            📅 {formatSlotDateTime(slot.start_time)}
-                          </button>
-                        );
-                      })}
+                    <div className="space-y-5">
+                      <div className="space-y-2">
+                        <p className={isDark ? "text-xs text-[#98D8D0]" : "text-xs text-[#0A3D4A]/80"}>
+                          ۱. روز موردنظر را انتخاب کنید:
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {dayGroups.map((group) => {
+                            const isActiveDay = group.key === activeDayKey;
+                            return (
+                              <button
+                                key={group.key}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedDayKey(group.key);
+                                  if (!group.slots.some((s) => s.id === selectedSlotId)) {
+                                    setSelectedSlotId(null);
+                                  }
+                                }}
+                                className={
+                                  isActiveDay
+                                    ? "px-3.5 py-2 rounded-xl text-xs font-bold bg-[#1D8B94] text-white border border-[#4FB8B4] shadow-sm cursor-pointer transition"
+                                    : isDark
+                                    ? "px-3.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/15 text-[#98D8D0] border border-white/10 cursor-pointer transition"
+                                    : "px-3.5 py-2 rounded-xl text-xs font-medium bg-white hover:bg-[#E2F4F0] text-[#0A3D4A] border border-[#98D8D0]/50 cursor-pointer transition"
+                                }
+                              >
+                                {group.label}{" "}
+                                <span className="opacity-75">
+                                  ({formatPersianNumber(group.slots.length)})
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {activeDayGroup && (
+                        <div className="space-y-2 pt-2 border-t border-current/10">
+                          <p className={isDark ? "text-xs text-[#98D8D0]" : "text-xs text-[#0A3D4A]/80"}>
+                            ۲. ساعت‌های آزاد {activeDayGroup.label}:
+                          </p>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                            {activeDayGroup.slots.map((slot) => {
+                              const isSelected = selectedSlotId === slot.id;
+                              return (
+                                <button
+                                  key={slot.id}
+                                  type="button"
+                                  onClick={() => setSelectedSlotId(slot.id)}
+                                  className={
+                                    isSelected
+                                      ? "p-3 rounded-2xl text-xs font-bold bg-[#1D8B94] text-white border border-[#4FB8B4] shadow-md cursor-pointer flex items-center justify-center gap-2 transition"
+                                      : isDark
+                                      ? "p-3 rounded-2xl text-xs font-medium bg-white/5 hover:bg-white/15 text-[#98D8D0] border border-white/10 cursor-pointer flex items-center justify-center gap-2 transition"
+                                      : "p-3 rounded-2xl text-xs font-medium bg-white hover:bg-[#E2F4F0] text-[#1D8B94] border border-[#98D8D0]/50 cursor-pointer flex items-center justify-center gap-2 transition"
+                                  }
+                                >
+                                  <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                  </svg>
+                                  <span>ساعت {formatSlotTimeOnly(slot.start_time)}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

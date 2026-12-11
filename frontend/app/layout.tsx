@@ -5,6 +5,7 @@ import "./globals.css";
 const vazirmatn = Vazirmatn({
   subsets: ["arabic"],
   display: "swap",
+  variable: "--font-vazirmatn",
 });
 
 export const metadata: Metadata = {
@@ -18,7 +19,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="fa" dir="rtl">
+    <html lang="fa" dir="rtl" className={vazirmatn.variable}>
       <body className={`${vazirmatn.className} bg-slate-50 text-slate-900 antialiased`}>
         {children}
       </body>
