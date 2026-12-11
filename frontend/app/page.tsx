@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useRef, useLayoutEffect } from "react";
+import { useState, useRef, useLayoutEffect, useEffect } from "react";
+import { useRouter } from "next/navigation";
 
 interface ServiceItem {
   id: string;
@@ -9,6 +10,15 @@ interface ServiceItem {
   subtitle: string;
   duration: string;
   price: string;
+}
+
+interface FeaturedSpecialist {
+  id: number;
+  full_name: string;
+  slug: string;
+  headline?: string | null;
+  bio?: string | null;
+  avatar_url?: string | null;
 }
 
 const SERVICES: ServiceItem[] = [
@@ -38,10 +48,32 @@ const SERVICES: ServiceItem[] = [
   },
 ];
 
+const HOW_IT_WORKS = [
+  {
+    step: "گام اول",
+    title: "پورتال شخصی خود را بسازید",
+    desc: "در کمتر از یک دقیقه ثبت‌نام کنید، عنوان تخصصی بنویسید و لینک اختصاصی خود را دریافت کنید.",
+  },
+  {
+    step: "گام دوم",
+    title: "خدمات و تقویم شمسی را تنظیم کنید",
+    desc: "مدت زمان جلسات، تعرفه‌ها و بازه‌های آزاد هفتگی خود را در تقویم جلالی مشخص کنید.",
+  },
+  {
+    step: "گام سوم",
+    title: "لینک را به اشتراک بگذارید و نوبت بگیرید",
+    desc: "مراجعان بدون نیاز به پیام‌های رفت‌وبرگشتی، زمان دلخواه خود را رزرو و لینک جلسه را دریافت می‌کنند.",
+  },
+];
+
 export default function HomePage() {
+  const router = useRouter();
   const [isDark, setIsDark] = useState<boolean>(true);
   const [isMounted, setIsMounted] = useState<boolean>(false);
   const [authUser, setAuthUser] = useState<{ fullName: string; slug: string } | null>(null);
+  const [heroSearchQuery, setHeroSearchQuery] = useState<string>("");
+  const [featuredUsers, setFeaturedUsers] = useState<FeaturedSpecialist[]>([]);
+  const [loadingSpecialists, setLoadingSpecialists] = useState<boolean>(true);
 
   useLayoutEffect(() => {
     const savedTheme = localStorage.getItem("soloportal_theme");
@@ -63,6 +95,33 @@ export default function HomePage() {
     }
     setIsMounted(true);
   }, []);
+
+  useEffect(() => {
+    const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8001";
+    fetch(`${apiBase}/api/v1/users?limit=3`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (Array.isArray(data)) {
+          setFeaturedUsers(data.slice(0, 3));
+        }
+      })
+      .catch(() => {
+        setFeaturedUsers([]);
+      })
+      .finally(() => {
+        setLoadingSpecialists(false);
+      });
+  }, []);
+
+  const handleHeroSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = heroSearchQuery.trim();
+    if (trimmed) {
+      router.push(`/book?q=${encodeURIComponent(trimmed)}`);
+    } else {
+      router.push("/book");
+    }
+  };
 
   const handleLogout = () => {
     localStorage.removeItem("soloportal_token");
@@ -156,7 +215,7 @@ export default function HomePage() {
             : "w-full border-b backdrop-blur-md sticky top-0 z-50 border-white/60 bg-white/80 shadow-sm"
         }
       >
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
           <div className="flex items-center gap-8">
             <a href="#" className="flex items-center gap-3 shrink-0">
               <div
@@ -182,18 +241,18 @@ export default function HomePage() {
             <nav
               className={
                 isDark
-                  ? "hidden md:flex items-center gap-7 text-sm font-medium text-[#98D8D0]/90 whitespace-nowrap"
-                  : "hidden md:flex items-center gap-7 text-sm font-medium text-[#0A3D4A]/90 whitespace-nowrap"
+                  ? "hidden xl:flex items-center gap-6 text-sm font-medium text-[#98D8D0]/90 whitespace-nowrap"
+                  : "hidden xl:flex items-center gap-6 text-sm font-medium text-[#0A3D4A]/90 whitespace-nowrap"
               }
             >
-              <a href="#features" className="hover:opacity-75 transition">ویژگی‌ها</a>
-              <a href="#demo-preview" className="hover:opacity-75 transition">نحوه کارکرد</a>
-              <a href="#demo-preview" className="hover:opacity-75 transition">تعرفه‌ها</a>
-              <a href="#features" className="hover:opacity-75 transition">پرسش‌های متداول</a>
+              <a href="/book" className="hover:opacity-75 transition">لیست متخصصان</a>
+              <a href="#how-it-works" className="hover:opacity-75 transition">نحوه کارکرد</a>
+              <a href="#demo-preview" className="hover:opacity-75 transition">پیش‌نمایش زنده</a>
+              <a href="#features" className="hover:opacity-75 transition">امکانات پلتفرم</a>
             </nav>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button
               type="button"
               onClick={toggleTheme}
@@ -279,7 +338,7 @@ export default function HomePage() {
           }
         >
           <span className="w-2 h-2 rounded-full animate-pulse bg-[#4FB8B4]"></span>
-          پلتفرم اختصاصی برای فریلنسرها و مشاوران
+          پلتفرم اختصاصی نوبت‌دهی آنلاین برای فریلنسرها و مشاوران
         </div>
 
         <h1
@@ -305,15 +364,58 @@ export default function HomePage() {
           لینک اختصاصی خود را بسازید، خدمات و بازه‌های زمانی خالی را تعریف کنید و اجازه دهید مراجعان به سادگی و بدون تداخل، جلسه آنلاین خود را رزرو کنند.
         </p>
 
+        {/* نوار جستجوی سریع متخصصان */}
+        <form
+          onSubmit={handleHeroSearch}
+          className="max-w-2xl mx-auto pt-2"
+        >
+          <div
+            className={
+              isDark
+                ? "flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-2 rounded-2xl border bg-[#04222B]/80 border-white/20 shadow-2xl backdrop-blur-xl"
+                : "flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-2 rounded-2xl border bg-white/95 border-[#1D8B94]/25 shadow-xl backdrop-blur-xl"
+            }
+          >
+            <div className="flex items-center gap-3 flex-1 px-3 py-2">
+              <svg
+                className={isDark ? "w-5 h-5 text-[#98D8D0] shrink-0" : "w-5 h-5 text-[#1D8B94] shrink-0"}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                viewBox="0 0 24 24"
+              >
+                <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M17 11A6 6 0 115 11a6 6 0 0112 0z" />
+              </svg>
+              <input
+                type="text"
+                value={heroSearchQuery}
+                onChange={(e) => setHeroSearchQuery(e.target.value)}
+                placeholder="جستجوی نام مشاور، تخصص یا عنوان جلسه (مثلاً: مشاوره محصول)..."
+                className={
+                  isDark
+                    ? "w-full bg-transparent text-sm text-white placeholder:text-[#E2F4F0]/50 focus:outline-none"
+                    : "w-full bg-transparent text-sm text-[#04222B] placeholder:text-[#0A3D4A]/50 focus:outline-none"
+                }
+              />
+            </div>
+            <button
+              type="submit"
+              className="px-6 py-3 rounded-xl font-bold text-sm bg-[#1D8B94] hover:bg-[#4FB8B4] text-white shadow-md cursor-pointer transition shrink-0"
+            >
+              جستجو و رزرو نوبت
+            </button>
+          </div>
+        </form>
+
         <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
           <a
-            href={authUser?.slug ? `/book/${authUser.slug}?preview=1` : "/prototype"}
+            href={authUser?.slug ? `/book/${authUser.slug}?preview=1` : "/book"}
             className="font-bold px-7 py-3.5 rounded-2xl flex items-center gap-2.5 bg-[#1D8B94] hover:bg-[#4FB8B4] text-white shadow-lg transition"
           >
             <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
             </svg>
-            {authUser?.slug ? "مشاهده پورتال رزرو من" : "مشاهده دمو تعاملی (Live Demo)"}
+            {authUser?.slug ? "مشاهده پورتال رزرو من" : "مشاهده لیست متخصصان و رزرو"}
           </a>
 
           <a
@@ -330,7 +432,113 @@ export default function HomePage() {
             ورود به داشبورد فریلنسر
           </a>
         </div>
+
+        {/* نوار آمار و اعتماد سریع */}
+        <div className="grid grid-cols-3 gap-3 max-w-2xl mx-auto pt-4">
+          {[
+            { value: "۱۰۰٪ شمسی", label: "تقویم جلالی یکپارچه" },
+            { value: "ضد تداخل", label: "کنترل هم‌زمانی رزرو" },
+            { value: "لینک اختصاصی", label: "پورتال شخصی هر متخصص" },
+          ].map((stat, i) => (
+            <div
+              key={i}
+              className={
+                isDark
+                  ? "p-3 rounded-2xl border border-white/10 bg-white/5"
+                  : "p-3 rounded-2xl border border-[#1D8B94]/15 bg-white/75"
+              }
+            >
+              <div className={isDark ? "text-sm sm:text-base font-extrabold text-[#98D8D0]" : "text-sm sm:text-base font-extrabold text-[#1D8B94]"}>
+                {stat.value}
+              </div>
+              <div className={isDark ? "text-[11px] sm:text-xs text-[#E2F4F0]/70 mt-0.5" : "text-[11px] sm:text-xs text-[#0A3D4A]/75 mt-0.5"}>
+                {stat.label}
+              </div>
+            </div>
+          ))}
+        </div>
       </section>
+
+      {/* بخش متخصصان فعال پلتفرم */}
+      {(loadingSpecialists || featuredUsers.length > 0) && (
+        <section className="max-w-5xl mx-auto px-6 pb-14 relative z-10">
+          <div className="flex items-center justify-between mb-5">
+            <div>
+              <h2 className={isDark ? "text-lg sm:text-xl font-extrabold text-white" : "text-lg sm:text-xl font-extrabold text-[#04222B]"}>
+                متخصصان آماده پذیرش نوبت
+              </h2>
+              <p className={isDark ? "text-xs text-[#E2F4F0]/70 mt-0.5" : "text-xs text-[#0A3D4A]/75 mt-0.5"}>
+                پورتال اختصاصی مشاوران فعال در سولوپورتال را مستقیماً بررسی و رزرو کنید
+              </p>
+            </div>
+            <a
+              href="/book"
+              className={
+                isDark
+                  ? "text-xs font-bold px-4 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/15 text-[#98D8D0] transition"
+                  : "text-xs font-bold px-4 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#1D8B94] transition"
+              }
+            >
+              مشاهده همه ←
+            </a>
+          </div>
+
+          {loadingSpecialists ? (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {[1, 2, 3].map((n) => (
+                <div
+                  key={n}
+                  className={
+                    isDark
+                      ? "h-36 rounded-2xl border border-white/10 bg-white/5 animate-pulse"
+                      : "h-36 rounded-2xl border border-white bg-white/70 animate-pulse"
+                  }
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {featuredUsers.map((user) => (
+                <a
+                  key={user.id}
+                  href={`/book/${user.slug}`}
+                  className={
+                    isDark
+                      ? "p-5 rounded-2xl border border-white/15 bg-[#04222B]/70 hover:bg-[#0A3D4A]/85 transition flex flex-col justify-between gap-4 shadow-lg group"
+                      : "p-5 rounded-2xl border border-white bg-white/90 hover:bg-white transition flex flex-col justify-between gap-4 shadow-md group"
+                  }
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-2xl bg-[#1D8B94] text-white font-bold flex items-center justify-center shrink-0 overflow-hidden">
+                      {user.avatar_url ? (
+                        <img src={user.avatar_url} alt={user.full_name} className="w-full h-full object-cover" />
+                      ) : (
+                        <span>{user.full_name?.charAt(0) || "م"}</span>
+                      )}
+                    </div>
+                    <div className="min-w-0 text-right">
+                      <h3 className={isDark ? "font-bold text-sm text-white truncate" : "font-bold text-sm text-[#04222B] truncate"}>
+                        {user.full_name}
+                      </h3>
+                      <p className={isDark ? "text-xs text-[#98D8D0] truncate" : "text-xs text-[#1D8B94] truncate"}>
+                        {user.headline || "مشاور و متخصص مستقل"}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between pt-2 border-t border-white/10 text-xs">
+                    <span dir="ltr" className={isDark ? "text-[#E2F4F0]/60 truncate" : "text-[#0A3D4A]/65 truncate"}>
+                      /book/{user.slug}
+                    </span>
+                    <span className="font-bold text-[#1D8B94] group-hover:translate-x-[-2px] transition-transform">
+                      رزرو نوبت ←
+                    </span>
+                  </div>
+                </a>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* کارت پیش‌نمایش رزرو زنده */}
       <section id="demo-preview" className="max-w-5xl mx-auto px-6 pb-20 relative z-10">
@@ -392,7 +600,7 @@ export default function HomePage() {
                   : "text-xs px-3.5 py-1.5 rounded-full font-semibold border bg-[#1D8B94]/10 text-[#1D8B94] border-[#1D8B94]/25"
               }
             >
-              وقت‌های آزاد این هفته
+              پیش‌نمایش تعاملی پورتال رزرو
             </span>
           </div>
 
@@ -421,7 +629,7 @@ export default function HomePage() {
                           : "inline-block text-[11px] px-2.5 py-0.5 rounded-lg bg-[#1D8B94]/10 text-[#1D8B94] font-medium"
                       }
                     >
-                        {service.tag}
+                      {service.tag}
                     </span>
                     <h3 className={isDark ? "font-bold text-base text-white" : "font-bold text-base text-[#04222B]"}>
                       {service.title}
@@ -488,15 +696,20 @@ export default function HomePage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setShowCustomSettings(!showCustomSettings)}
-                  className={
-                    isDark
-                      ? "text-xs px-3 py-1.5 rounded-xl bg-[#1D8B94]/35 hover:bg-[#1D8B94]/60 text-white border border-white/20 cursor-pointer transition"
-                      : "text-xs px-3 py-1.5 rounded-xl bg-[#1D8B94]/15 hover:bg-[#1D8B94]/25 text-[#04222B] border border-[#1D8B94]/30 cursor-pointer transition"
+                 onClick={() => setShowCustomSettings(!showCustomSettings)}
+                 className={
+                   isDark
+                     ? "text-xs px-3 py-1.5 rounded-xl bg-[#1D8B94]/35 hover:bg-[#1D8B94]/60 text-white border border-white/20 cursor-pointer transition inline-flex items-center gap-1.5"
+                     : "text-xs px-3 py-1.5 rounded-xl bg-[#1D8B94]/15 hover:bg-[#1D8B94]/25 text-[#04222B] border border-[#1D8B94]/30 cursor-pointer transition inline-flex items-center gap-1.5"
                   }
                 >
-                  {showCustomSettings ? "بستن تنظیم دستی" : "⚙️ زمان و مدت دلخواه"}
-                </button>
+  {!showCustomSettings && (
+    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6l4 2m6-2a10 10 0 11-20 0 10 10 0 0120 0z" />
+    </svg>
+  )}
+  <span>{showCustomSettings ? "بستن تنظیم دستی" : "زمان و مدت دلخواه"}</span>
+</button>
               </div>
             </div>
 
@@ -617,6 +830,54 @@ export default function HomePage() {
               </button>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* بخش نحوه کار در ۳ گام */}
+      <section
+        id="how-it-works"
+        className={
+          isDark
+            ? "max-w-7xl mx-auto px-6 py-16 border-t relative z-10 border-white/10"
+            : "max-w-7xl mx-auto px-6 py-16 border-t relative z-10 border-white/60"
+        }
+      >
+        <div className="text-center max-w-2xl mx-auto mb-12 space-y-2.5">
+          <h2
+            className={
+              isDark
+                ? "text-2xl sm:text-3xl font-extrabold tracking-tight text-white"
+                : "text-2xl sm:text-3xl font-extrabold tracking-tight text-[#04222B]"
+            }
+          >
+            سولوپورتال چطور کار می‌کند؟
+          </h2>
+          <p className={isDark ? "text-sm text-[#E2F4F0]/75" : "text-sm text-[#0A3D4A]/80"}>
+            شروع به کار برای متخصصان و رزرو وقت برای مراجعان تنها در سه گام ساده انجام می‌شود.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          {HOW_IT_WORKS.map((item, index) => (
+            <div
+              key={index}
+              className={
+                isDark
+                  ? "p-7 rounded-3xl border border-white/15 bg-[#04222B]/65 text-right space-y-3 shadow-lg"
+                  : "p-7 rounded-3xl border border-white bg-white/90 text-right space-y-3 shadow-md"
+              }
+            >
+              <span className="inline-block text-xs font-bold px-3 py-1 rounded-full bg-[#1D8B94]/20 text-[#1D8B94] border border-[#1D8B94]/30">
+                {item.step}
+              </span>
+              <h3 className={isDark ? "font-bold text-base text-white" : "font-bold text-base text-[#04222B]"}>
+                {item.title}
+              </h3>
+              <p className={isDark ? "text-xs sm:text-sm leading-relaxed text-[#E2F4F0]/75" : "text-xs sm:text-sm leading-relaxed text-[#0A3D4A]/80"}>
+                {item.desc}
+              </p>
+            </div>
+          ))}
         </div>
       </section>
 
