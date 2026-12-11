@@ -11,7 +11,27 @@ interface SpecialistUser {
   slug: string;
   bio?: string | null;
   avatar_url?: string | null;
+  available_slots_count?: number;
+  active_services_count?: number;
+  next_available_slot?: string | null;
 }
+
+const QUICK_FILTER_TAGS = ["", "مشاوره", "تدریس", "برنامه‌نویسی", "طراحی"];
+
+const formatShortSlot = (isoString?: string | null) => {
+  if (!isoString) return "";
+  try {
+    return new Date(isoString).toLocaleString("fa-IR", {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: "Asia/Tehran",
+    });
+  } catch {
+    return "";
+  }
+};
 
 interface StoredUser {
   id?: number;
@@ -40,6 +60,11 @@ export default function SpecialistsSearchPage() {
       setIsDark(savedTheme === "dark");
     }
 
+    const initialQuery = new URLSearchParams(window.location.search).get("q");
+    if (initialQuery) {
+      setQuery(initialQuery);
+    }
+
     const token = localStorage.getItem("soloportal_token");
     const userRaw = localStorage.getItem("soloportal_demo_user");
     if (token && userRaw) {
@@ -64,6 +89,15 @@ export default function SpecialistsSearchPage() {
     setCurrentUser(null);
     router.refresh();
   };
+
+  useEffect(() => {
+    if (!isMounted) return;
+    const trimmed = query.trim();
+    const targetUrl = trimmed ? `/book?q=${encodeURIComponent(trimmed)}` : "/book";
+    if (window.location.pathname + window.location.search !== targetUrl) {
+      window.history.replaceState({}, "", targetUrl);
+    }
+  }, [query, isMounted]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -329,6 +363,28 @@ export default function SpecialistsSearchPage() {
               </button>
             )}
           </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            {QUICK_FILTER_TAGS.map((tag) => {
+              const isSelectedTag = query.trim() === tag;
+              return (
+                <button
+                  key={tag || "all"}
+                  type="button"
+                  onClick={() => setQuery(tag)}
+                  className={
+                    isSelectedTag
+                      ? "px-3 py-1 rounded-full text-xs font-bold bg-[#1D8B94] text-white shadow-sm cursor-pointer transition"
+                      : isDark
+                      ? "px-3 py-1 rounded-full text-xs font-medium bg-white/5 hover:bg-white/15 border border-white/10 text-[#98D8D0] cursor-pointer transition"
+                      : "px-3 py-1 rounded-full text-xs font-medium bg-white/90 hover:bg-[#E2F4F0] border border-[#98D8D0]/60 text-[#0A3D4A] cursor-pointer transition"
+                  }
+                >
+                  {tag || "همه متخصصان"}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* نتایج جستجو */}
@@ -383,24 +439,47 @@ export default function SpecialistsSearchPage() {
                     }
                   >
                     <div>
-                      <div className="flex items-start justify-between gap-3">
-                        {specialist.avatar_url ? (
-                          <img
-                            src={specialist.avatar_url}
-                            alt={specialist.full_name}
-                            className="h-12 w-12 shrink-0 rounded-2xl object-cover shadow-md border border-white/15"
-                          />
-                        ) : (
-                          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#1D8B94] text-lg font-bold text-white shadow-md">
-                            {specialist.full_name ? specialist.full_name.charAt(0) : "س"}
-                          </div>
-                        )}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          {specialist.avatar_url ? (
+                            <img
+                              src={specialist.avatar_url}
+                              alt={specialist.full_name}
+                              className="h-12 w-12 shrink-0 rounded-2xl object-cover shadow-md border border-white/15"
+                            />
+                          ) : (
+                            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#1D8B94] text-lg font-bold text-white shadow-md">
+                              {specialist.full_name ? specialist.full_name.charAt(0) : "س"}
+                            </div>
+                          )}
+                          {(specialist.available_slots_count ?? 0) > 0 ? (
+                            <span
+                              className={
+                                isDark
+                                  ? "rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-[11px] font-bold text-emerald-300 whitespace-nowrap"
+                                  : "rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-1 text-[11px] font-bold text-emerald-700 whitespace-nowrap"
+                              }
+                            >
+                              ● {(specialist.available_slots_count ?? 0).toLocaleString("fa-IR")} وقت آزاد
+                            </span>
+                          ) : (
+                            <span
+                              className={
+                                isDark
+                                  ? "rounded-full bg-white/5 border border-white/10 px-2.5 py-1 text-[11px] text-[#E2F4F0]/55 whitespace-nowrap"
+                                  : "rounded-full bg-slate-100 border border-slate-200 px-2.5 py-1 text-[11px] text-slate-500 whitespace-nowrap"
+                              }
+                            >
+                              بدون وقت باز
+                            </span>
+                          )}
+                        </div>
                         <span
                           dir="ltr"
                           className={
                             isDark
-                              ? "rounded-full bg-white/10 border border-white/10 px-3 py-1 text-xs font-medium text-[#98D8D0]"
-                              : "rounded-full bg-[#E2F4F0] border border-[#98D8D0]/50 px-3 py-1 text-xs font-medium text-[#1D8B94]"
+                              ? "rounded-full bg-white/10 border border-white/10 px-3 py-1 text-xs font-medium text-[#98D8D0] truncate max-w-[120px]"
+                              : "rounded-full bg-[#E2F4F0] border border-[#98D8D0]/50 px-3 py-1 text-xs font-medium text-[#1D8B94] truncate max-w-[120px]"
                           }
                         >
                           @{specialist.slug}
@@ -426,6 +505,33 @@ export default function SpecialistsSearchPage() {
                       >
                         {specialist.headline ? specialist.headline : "مشاور و متخصص در سولوپورتال"}
                       </p>
+
+                      {((specialist.active_services_count ?? 0) > 0 || specialist.next_available_slot) && (
+                        <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">
+                          {(specialist.active_services_count ?? 0) > 0 && (
+                            <span
+                              className={
+                                isDark
+                                  ? "px-2 py-0.5 rounded-lg bg-white/5 border border-white/10 text-[#98D8D0]"
+                                  : "px-2 py-0.5 rounded-lg bg-[#E2F4F0]/70 border border-[#98D8D0]/40 text-[#1D8B94]"
+                              }
+                            >
+                              {(specialist.active_services_count ?? 0).toLocaleString("fa-IR")} خدمت فعال
+                            </span>
+                          )}
+                          {specialist.next_available_slot && (
+                            <span
+                              className={
+                                isDark
+                                  ? "px-2 py-0.5 rounded-lg bg-white/5 border border-white/10 text-[#E2F4F0]/80"
+                                  : "px-2 py-0.5 rounded-lg bg-[#F2F8F6] border border-[#98D8D0]/40 text-[#0A3D4A]"
+                              }
+                            >
+                              نزدیک‌ترین: {formatShortSlot(specialist.next_available_slot)}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div

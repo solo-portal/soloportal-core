@@ -13,6 +13,16 @@ export async function checkBackendHealth() {
   return response.json();
 }
 
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 export async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {},
@@ -37,6 +47,12 @@ export async function apiRequest<T>(
   });
 
   if (!response.ok) {
+    if (response.status === 401 && requireAuth && typeof window !== "undefined") {
+      localStorage.removeItem("soloportal_token");
+      localStorage.removeItem("soloportal_demo_user");
+      throw new ApiError("نشست کاربری شما منقضی شده است. لطفاً دوباره وارد شوید.", 401);
+    }
+
     let errorDetail = "خطایی در ارتباط با سرور رخ داد.";
     try {
       const errData = await response.json();
@@ -52,7 +68,7 @@ export async function apiRequest<T>(
         errorDetail = "این بازه هم‌اکنون رزرو شده است.";
       }
     }
-    throw new Error(errorDetail);
+    throw new ApiError(errorDetail, response.status);
   }
 
   if (response.status === 204) {

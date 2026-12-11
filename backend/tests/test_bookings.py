@@ -1,4 +1,9 @@
 from datetime import datetime, timedelta, timezone
+import uuid
+import pytest
+
+from app.db.session import SessionLocal
+from app.models.user import User
 
 
 def test_booking_auth_conflict_and_soft_cancel_history(client, two_users):
@@ -149,14 +154,9 @@ def test_booking_auth_conflict_and_soft_cancel_history(client, two_users):
     assert host_notifs_after["unread_count"] == 0
 
 
-def test_unauthorized_third_party_and_pay_cancel(client, two_users):
-    import uuid
-
-    slug = two_users["host"]["slug"]
-    host_h = two_users["host_headers"]
-    client_h = two_users["client_headers"]
-
-    # ثبت‌نام و ورود کاربر سوم (شخص ثالث غیرمجاز)
+@pytest.fixture()
+def stranger_user(client):
+    """ایجاد کاربر ثالث موقت برای تست کنترل دسترسی و پاکسازی خودکار پس از تست."""
     stranger_email = f"stranger_{uuid.uuid4().hex[:8]}@example.com"
     stranger_slug = f"stranger-{uuid.uuid4().hex[:8]}"
     reg = client.post(
@@ -174,7 +174,22 @@ def test_unauthorized_third_party_and_pay_cancel(client, two_users):
         json={"email": stranger_email, "password": "StrongPassword123!"},
     )
     assert login.status_code == 200
-    stranger_h = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    yield {"Authorization": f"Bearer {login.json()['access_token']}"}
+    db = SessionLocal()
+    try:
+        u = db.query(User).filter(User.email == stranger_email).first()
+        if u:
+            db.delete(u)
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_unauthorized_third_party_and_pay_cancel(client, two_users, stranger_user):
+    slug = two_users["host"]["slug"]
+    host_h = two_users["host_headers"]
+    client_h = two_users["client_headers"]
+    stranger_h = stranger_user
 
     # تعریف خدمت پولی و بازه زمانی توسط میزبان
     srv = client.post(

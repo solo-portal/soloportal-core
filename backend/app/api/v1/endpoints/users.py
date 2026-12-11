@@ -20,7 +20,7 @@ from app.crud.user import (
     create_user,
     get_user_by_email,
     get_user_by_slug,
-    search_users,
+    search_users_with_stats,
     update_user,
 )
 from app.db.session import get_db
@@ -36,18 +36,18 @@ from app.schemas.time_slot import (
     TimeSlotCreate,
     TimeSlotRead,
 )
-from app.schemas.user import UserCreate, UserRead, UserUpdate
+from app.schemas.user import UserCreate, UserDirectoryRead, UserRead, UserUpdate
 
 router = APIRouter(prefix="/users", tags=["users"])
 
 
-@router.get("", response_model=list[UserRead])
+@router.get("", response_model=list[UserDirectoryRead])
 def list_or_search_users(
     q: str | None = None,
     db: Session = Depends(get_db),
 ):
-    """جستجو و دریافت لیست متخصصان فعال بر اساس نام، اسلاگ یا عنوان تخصصی."""
-    return search_users(db, query=q)
+    """جستجو و دریافت لیست متخصصان فعال به همراه آمار خدمات و وقت‌های آزاد."""
+    return search_users_with_stats(db, query=q)
 
 
 @router.post("", response_model=UserRead, status_code=status.HTTP_201_CREATED)

@@ -56,3 +56,9 @@ class UserRead(UserBase):
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class UserDirectoryRead(UserRead):
+    available_slots_count: int = 0
+    active_services_count: int = 0
+    next_available_slot: datetime | None = None

@@ -98,11 +98,11 @@ export default function HomePage() {
 
   useEffect(() => {
     const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8001";
-    fetch(`${apiBase}/api/v1/users?limit=3`)
+    fetch(`${apiBase}/api/v1/users`)
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => {
         if (Array.isArray(data)) {
-          setFeaturedUsers(data.slice(0, 3));
+          setFeaturedUsers(data);
         }
       })
       .catch(() => {
@@ -112,6 +112,10 @@ export default function HomePage() {
         setLoadingSpecialists(false);
       });
   }, []);
+
+  const visibleFeaturedUsers = featuredUsers
+    .filter((user) => !authUser?.slug || user.slug !== authUser.slug)
+    .slice(0, 3);
 
   const handleHeroSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -460,7 +464,7 @@ export default function HomePage() {
       </section>
 
       {/* بخش متخصصان فعال پلتفرم */}
-      {(loadingSpecialists || featuredUsers.length > 0) && (
+      {(loadingSpecialists || visibleFeaturedUsers.length > 0) && (
         <section className="max-w-5xl mx-auto px-6 pb-14 relative z-10">
           <div className="flex items-center justify-between mb-5">
             <div>
@@ -498,7 +502,7 @@ export default function HomePage() {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {featuredUsers.map((user) => (
+              {visibleFeaturedUsers.map((user) => (
                 <a
                   key={user.id}
                   href={`/book/${user.slug}`}
@@ -545,8 +549,8 @@ export default function HomePage() {
         <div
           className={
             isDark
-              ? "border p-6 sm:p-8 rounded-3xl backdrop-blur-xl bg-[#04222B]/70 border-white/15 shadow-2xl space-y-6"
-              : "border p-6 sm:p-8 rounded-3xl backdrop-blur-xl bg-white/85 border-white shadow-xl space-y-6"
+              ? "border-2 border-dashed p-6 sm:p-8 rounded-3xl backdrop-blur-xl bg-[#04222B]/70 border-[#4FB8B4]/45 shadow-2xl space-y-6"
+              : "border-2 border-dashed p-6 sm:p-8 rounded-3xl backdrop-blur-xl bg-white/90 border-[#1D8B94]/40 shadow-xl space-y-6"
           }
         >
           <div
@@ -585,10 +589,10 @@ export default function HomePage() {
 
               <div className="text-right">
                 <h2 className={isDark ? "font-bold text-base text-white" : "font-bold text-base text-[#04222B]"}>
-                  شقایق خوبکار
+                  پورتال رزرواسیون نمونه (محیط آزمایشی)
                 </h2>
                 <p className={isDark ? "text-xs text-[#98D8D0]" : "text-xs text-[#1D8B94]"}>
-                  مشاور و برنامه‌ریز تحصیلی • لینک اختصاصی: soloportal.ir/book/shaghayegh
+                  بدون نیاز به ثبت‌نام امتحان کنید • لینک نمونه: soloportal.ir/book/your-name
                 </p>
               </div>
             </div>
@@ -596,11 +600,11 @@ export default function HomePage() {
             <span
               className={
                 isDark
-                  ? "text-xs px-3.5 py-1.5 rounded-full font-semibold border bg-[#1D8B94]/25 text-[#98D8D0] border-[#4FB8B4]/30"
-                  : "text-xs px-3.5 py-1.5 rounded-full font-semibold border bg-[#1D8B94]/10 text-[#1D8B94] border-[#1D8B94]/25"
+                  ? "text-xs px-3.5 py-1.5 rounded-full font-bold border bg-amber-400/15 text-amber-300 border-amber-400/35"
+                  : "text-xs px-3.5 py-1.5 rounded-full font-bold border bg-amber-500/10 text-amber-700 border-amber-500/30"
               }
             >
-              پیش‌نمایش تعاملی پورتال رزرو
+              دمو نمایشی
             </span>
           </div>
 
@@ -986,7 +990,7 @@ export default function HomePage() {
               پورتال رزرو با اسلاگ یکتا
             </h3>
             <p className={isDark ? "text-xs sm:text-sm leading-relaxed text-[#E2F4F0]/75" : "text-xs sm:text-sm leading-relaxed text-[#0A3D4A]/80"}>
-              آدرس اختصاصی مثل soloportal.ir/book/shaghayegh برای اشتراک‌گذاری مستقیم در شبکه‌های اجتماعی.
+              آدرس اختصاصی مثل soloportal.ir/book/your-name برای اشتراک‌گذاری مستقیم در شبکه‌های اجتماعی.
             </p>
           </div>
 

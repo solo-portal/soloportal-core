@@ -423,6 +423,42 @@ export default function FreelancerDashboardPage() {
     localStorage.setItem("soloportal_theme", newTheme ? "dark" : "light");
   };
 
+  const refreshNotifications = useCallback(async () => {
+    try {
+      const notifsRes = await apiRequest<{ items: NotificationItem[]; unread_count: number }>(
+        "/notifications",
+        { method: "GET" },
+        true
+      );
+      setNotifications(Array.isArray(notifsRes?.items) ? notifsRes.items : []);
+      setUnreadNotifs(typeof notifsRes?.unread_count === "number" ? notifsRes.unread_count : 0);
+    } catch {
+      // نادیده گرفتن
+    }
+  }, []);
+
+  useEffect(() => {
+    const handleSync = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      refreshNotifications();
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === "soloportal_notifs_updated") {
+        refreshNotifications();
+      }
+    };
+    window.addEventListener("focus", handleSync);
+    document.addEventListener("visibilitychange", handleSync);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.removeEventListener("focus", handleSync);
+      document.removeEventListener("visibilitychange", handleSync);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, [refreshNotifications]);
+
   const handleMarkNotificationRead = async (notifId: number) => {
     try {
       await apiRequest(`/notifications/${notifId}/read`, { method: "PATCH" }, true);
@@ -430,6 +466,7 @@ export default function FreelancerDashboardPage() {
         prev.map((n) => (n.id === notifId ? { ...n, is_read: true } : n))
       );
       setUnreadNotifs((prev) => Math.max(0, prev - 1));
+      localStorage.setItem("soloportal_notifs_updated", String(Date.now()));
     } catch {
       // نادیده گرفتن
     }
@@ -440,6 +477,7 @@ export default function FreelancerDashboardPage() {
       await apiRequest("/notifications/read-all", { method: "POST" }, true);
       setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
       setUnreadNotifs(0);
+      localStorage.setItem("soloportal_notifs_updated", String(Date.now()));
     } catch {
       // نادیده گرفتن
     }
@@ -1158,11 +1196,20 @@ export default function FreelancerDashboardPage() {
               onClick={handleCopyPortalLink}
               className={
                 isDark
-                  ? "text-xs px-3.5 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/15 text-[#98D8D0] cursor-pointer transition"
-                  : "text-xs px-3.5 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#1D8B94] font-medium cursor-pointer transition"
+                  ? "text-xs px-3.5 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/15 text-[#98D8D0] cursor-pointer transition inline-flex items-center gap-1.5"
+                  : "text-xs px-3.5 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#1D8B94] font-medium cursor-pointer transition inline-flex items-center gap-1.5"
               }
             >
-              {copiedLink ? "✓ لینک پورتال کپی شد" : "🔗 کپی لینک پورتال"}
+              {copiedLink ? (
+                <span>✓ لینک پورتال کپی شد</span>
+              ) : (
+                <>
+                  <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                  </svg>
+                  <span>کپی لینک پورتال</span>
+                </>
+              )}
             </button>
 
             <a
@@ -1175,7 +1222,11 @@ export default function FreelancerDashboardPage() {
             <div className="relative">
               <button
                 type="button"
-                onClick={() => setShowNotifications((prev) => !prev)}
+                onClick={() => {
+                  const next = !showNotifications;
+                  setShowNotifications(next);
+                  if (next) refreshNotifications();
+                }}
                 title="اعلان‌ها"
                 className={
                   isDark
@@ -1318,21 +1369,35 @@ export default function FreelancerDashboardPage() {
                   /book/{userSlug}
                 </div>
               </div>
+              {userSlug && (
+                <a
+                  href={`/book/${userSlug}?preview=1`}
+                  className={
+                    isDark
+                      ? "lg:hidden mr-auto shrink-0 text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-[#1D8B94]/20 text-[#98D8D0] border border-[#4FB8B4]/30"
+                      : "lg:hidden mr-auto shrink-0 text-[11px] font-bold px-2.5 py-1.5 rounded-xl bg-[#E2F4F0] text-[#1D8B94] border border-[#1D8B94]/25"
+                  }
+                >
+                  پورتال من ↗
+                </a>
+              )}
             </div>
 
-            <nav className="space-y-1.5 text-right">
+            <nav className="flex lg:flex-col items-center lg:items-stretch gap-2 lg:gap-1.5 overflow-x-auto lg:overflow-visible pb-1 lg:pb-0 whitespace-nowrap text-right">
               <button
                 type="button"
                 onClick={() => setActiveTab("overview")}
                 className={
                   activeTab === "overview"
-                    ? "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] text-white shadow cursor-pointer flex items-center gap-2.5 transition"
+                    ? "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] text-white shadow cursor-pointer flex items-center gap-2.5 transition"
                     : isDark
-                    ? "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#E2F4F0]/80 hover:bg-white/10 cursor-pointer flex items-center gap-2.5 transition"
-                    : "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#0A3D4A] hover:bg-[#E2F4F0] cursor-pointer flex items-center gap-2.5 transition"
+                    ? "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#E2F4F0]/80 hover:bg-white/10 cursor-pointer flex items-center gap-2.5 transition"
+                    : "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#0A3D4A] hover:bg-[#E2F4F0] cursor-pointer flex items-center gap-2.5 transition"
                 }
               >
-                <span>📊</span>
+                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M3 13h4v8H3v-8zm7-6h4v14h-4V7zm7-4h4v18h-4V3z" />
+                </svg>
                 <span>نمای کلی و آمار عملکرد</span>
               </button>
 
@@ -1341,14 +1406,16 @@ export default function FreelancerDashboardPage() {
                 onClick={() => setActiveTab("bookings")}
                 className={
                   activeTab === "bookings"
-                    ? "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] text-white shadow cursor-pointer flex items-center justify-between transition"
+                    ? "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] text-white shadow cursor-pointer flex items-center justify-between gap-2 transition"
                     : isDark
-                    ? "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#E2F4F0]/80 hover:bg-white/10 cursor-pointer flex items-center justify-between transition"
-                    : "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#0A3D4A] hover:bg-[#E2F4F0] cursor-pointer flex items-center justify-between transition"
+                    ? "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#E2F4F0]/80 hover:bg-white/10 cursor-pointer flex items-center justify-between gap-2 transition"
+                    : "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#0A3D4A] hover:bg-[#E2F4F0] cursor-pointer flex items-center justify-between gap-2 transition"
                 }
               >
                 <span className="flex items-center gap-2.5">
-                  <span>📅</span>
+                  <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                  </svg>
                   <span>مدیریت رزروها</span>
                 </span>
                 <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/20">
@@ -1361,14 +1428,16 @@ export default function FreelancerDashboardPage() {
                 onClick={() => setActiveTab("my-bookings")}
                 className={
                   activeTab === "my-bookings"
-                    ? "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] text-white shadow cursor-pointer flex items-center justify-between transition"
+                    ? "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] text-white shadow cursor-pointer flex items-center justify-between gap-2 transition"
                     : isDark
-                    ? "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#E2F4F0]/80 hover:bg-white/10 cursor-pointer flex items-center justify-between transition"
-                    : "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#0A3D4A] hover:bg-[#E2F4F0] cursor-pointer flex items-center justify-between transition"
+                    ? "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#E2F4F0]/80 hover:bg-white/10 cursor-pointer flex items-center justify-between gap-2 transition"
+                    : "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#0A3D4A] hover:bg-[#E2F4F0] cursor-pointer flex items-center justify-between gap-2 transition"
                 }
               >
                 <span className="flex items-center gap-2.5">
-                  <span>🙋‍♂️</span>
+                  <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+                  </svg>
                   <span>نوبت‌های من (مراجع)</span>
                 </span>
                 <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/20">
@@ -1381,14 +1450,16 @@ export default function FreelancerDashboardPage() {
                 onClick={() => setActiveTab("customers")}
                 className={
                   activeTab === "customers"
-                    ? "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] text-white shadow cursor-pointer flex items-center justify-between transition"
+                    ? "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] text-white shadow cursor-pointer flex items-center justify-between gap-2 transition"
                     : isDark
-                    ? "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#E2F4F0]/80 hover:bg-white/10 cursor-pointer flex items-center justify-between transition"
-                    : "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#0A3D4A] hover:bg-[#E2F4F0] cursor-pointer flex items-center justify-between transition"
+                    ? "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#E2F4F0]/80 hover:bg-white/10 cursor-pointer flex items-center justify-between gap-2 transition"
+                    : "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#0A3D4A] hover:bg-[#E2F4F0] cursor-pointer flex items-center justify-between gap-2 transition"
                 }
               >
                 <span className="flex items-center gap-2.5">
-                  <span>👥</span>
+                  <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+                  </svg>
                   <span>لیست مشتریان</span>
                 </span>
                 <span className="text-[11px] px-2 py-0.5 rounded-full bg-white/20">
@@ -1401,13 +1472,15 @@ export default function FreelancerDashboardPage() {
                 onClick={() => setActiveTab("services")}
                 className={
                   activeTab === "services"
-                    ? "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] text-white shadow cursor-pointer flex items-center gap-2.5 transition"
+                    ? "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] text-white shadow cursor-pointer flex items-center gap-2.5 transition"
                     : isDark
-                    ? "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#E2F4F0]/80 hover:bg-white/10 cursor-pointer flex items-center gap-2.5 transition"
-                    : "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#0A3D4A] hover:bg-[#E2F4F0] cursor-pointer flex items-center gap-2.5 transition"
+                    ? "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#E2F4F0]/80 hover:bg-white/10 cursor-pointer flex items-center gap-2.5 transition"
+                    : "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#0A3D4A] hover:bg-[#E2F4F0] cursor-pointer flex items-center gap-2.5 transition"
                 }
               >
-                <span>💼</span>
+                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M21 13.255A23.931 23.931 0 0112 15c-3.183 0-6.22-.62-9-1.745M16 6V4a2 2 0 00-2-2h-4a2 2 0 00-2 2v2m4 6h.01M5 20h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+                </svg>
                 <span>خدمات و تعرفه‌ها</span>
               </button>
 
@@ -1416,13 +1489,15 @@ export default function FreelancerDashboardPage() {
                 onClick={() => setActiveTab("schedule")}
                 className={
                   activeTab === "schedule"
-                    ? "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] text-white shadow cursor-pointer flex items-center gap-2.5 transition"
+                    ? "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] text-white shadow cursor-pointer flex items-center gap-2.5 transition"
                     : isDark
-                    ? "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#E2F4F0]/80 hover:bg-white/10 cursor-pointer flex items-center gap-2.5 transition"
-                    : "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#0A3D4A] hover:bg-[#E2F4F0] cursor-pointer flex items-center gap-2.5 transition"
+                    ? "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#E2F4F0]/80 hover:bg-white/10 cursor-pointer flex items-center gap-2.5 transition"
+                    : "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#0A3D4A] hover:bg-[#E2F4F0] cursor-pointer flex items-center gap-2.5 transition"
                 }
               >
-                <span>⏰</span>
+                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
                 <span>تقویم و ساعات کاری</span>
               </button>
 
@@ -1434,13 +1509,15 @@ export default function FreelancerDashboardPage() {
                 }}
                 className={
                   activeTab === "profile"
-                    ? "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] text-white shadow cursor-pointer flex items-center gap-2.5 transition"
+                    ? "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] text-white shadow cursor-pointer flex items-center gap-2.5 transition"
                     : isDark
-                    ? "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#E2F4F0]/80 hover:bg-white/10 cursor-pointer flex items-center gap-2.5 transition"
-                    : "w-full text-right px-4 py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#0A3D4A] hover:bg-[#E2F4F0] cursor-pointer flex items-center gap-2.5 transition"
+                    ? "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#E2F4F0]/80 hover:bg-white/10 cursor-pointer flex items-center gap-2.5 transition"
+                    : "shrink-0 lg:w-full text-right px-3.5 py-2.5 lg:px-4 lg:py-3 rounded-2xl text-xs sm:text-sm font-medium text-[#0A3D4A] hover:bg-[#E2F4F0] cursor-pointer flex items-center gap-2.5 transition"
                 }
               >
-                <span>👤</span>
+                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M5.121 17.804A13.937 13.937 0 0112 16c2.5 0 4.847.655 6.879 1.804M15 10a3 3 0 11-6 0 3 3 0 016 0zm6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
                 <span>پروفایل و عنوان تخصصی</span>
               </button>
             </nav>
@@ -1448,8 +1525,8 @@ export default function FreelancerDashboardPage() {
             <div
               className={
                 isDark
-                  ? "p-4 rounded-2xl bg-white/5 border border-white/10 text-right space-y-2.5"
-                  : "p-4 rounded-2xl bg-[#E2F4F0]/70 border border-[#98D8D0]/40 text-right space-y-2.5"
+                  ? "hidden lg:block p-4 rounded-2xl bg-white/5 border border-white/10 text-right space-y-2.5"
+                  : "hidden lg:block p-4 rounded-2xl bg-[#E2F4F0]/70 border border-[#98D8D0]/40 text-right space-y-2.5"
               }
             >
               <div className="flex items-center justify-between text-xs">
@@ -1690,7 +1767,7 @@ export default function FreelancerDashboardPage() {
                   <table className="w-full table-fixed text-right text-xs sm:text-sm">
                     <thead>
                       <tr className={isDark ? "border-b border-white/10 text-[#98D8D0]/80" : "border-b border-[#98D8D0]/40 text-[#0A3D4A]/80"}>
-                        <th className="w-20 py-3 px-2 font-semibold truncate">شناسه</th>
+                        <th className="w-16 py-3 px-2 font-semibold truncate">ردیف</th>
                         <th className="w-36 py-3 px-2 font-semibold truncate">مراجع</th>
                         <th className="w-48 py-3 px-2 font-semibold truncate">خدمت</th>
                         <th className="w-44 py-3 px-2 font-semibold truncate">تاریخ و زمان</th>
@@ -1699,9 +1776,11 @@ export default function FreelancerDashboardPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/5">
-                      {filteredBookings.map((b) => (
+                      {filteredBookings.map((b, index) => (
                         <tr key={b.id} className={isDark ? "hover:bg-white/5" : "hover:bg-[#E2F4F0]/50"}>
-                          <td className="py-3.5 px-2 font-mono text-xs opacity-80 truncate">#{b.id}</td>
+                          <td className="py-3.5 px-2 font-bold text-xs opacity-80 truncate">
+                            #{formatPersianNumber(index + 1)}
+                          </td>
                           <td className="py-3.5 px-2 font-bold truncate" title={b.client_name}>
                             {b.client_name}
                           </td>
@@ -1830,6 +1909,7 @@ export default function FreelancerDashboardPage() {
                   <table className="w-full table-fixed text-right text-xs sm:text-sm">
                     <thead>
                       <tr className={isDark ? "border-b border-white/10 text-[#98D8D0]/80" : "border-b border-[#98D8D0]/40 text-[#0A3D4A]/80"}>
+                        <th className="w-16 py-3 px-2 font-semibold truncate">ردیف</th>
                         <th className="w-36 py-3 px-2 font-semibold truncate">مشاور / فریلنسر</th>
                         <th className="w-48 py-3 px-2 font-semibold truncate">خدمت</th>
                         <th className="w-28 py-3 px-2 font-semibold truncate">مبلغ</th>
@@ -1839,8 +1919,11 @@ export default function FreelancerDashboardPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/5">
-                      {myBookings.map((b) => (
+                      {myBookings.map((b, index) => (
                         <tr key={b.id} className={isDark ? "hover:bg-white/5" : "hover:bg-[#E2F4F0]/50"}>
+                          <td className="py-3.5 px-2 font-bold text-xs opacity-80 truncate">
+                            #{formatPersianNumber(index + 1)}
+                          </td>
                           <td className="py-3.5 px-2 font-bold truncate" title={b.host_name}>
                             {b.host_slug ? (
                               <a
@@ -2729,14 +2812,6 @@ export default function FreelancerDashboardPage() {
                       >
                         {copiedLink ? "✓ لینک کپی شد" : "کپی لینک پروفایل"}
                       </button>
-                      <a
-                        href={`/book/${profileSlug || userSlug}?preview=1`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] text-white transition"
-                      >
-                        مشاهده صفحه عمومی ↗
-                      </a>
                     </div>
                   </div>
 
@@ -3041,13 +3116,17 @@ export default function FreelancerDashboardPage() {
                         </div>
                       </div>
 
-                      <div className="pt-1">
-                        <a
-                          href={`/book/${profileSlug || userSlug}?preview=1`}
-                          className="block w-full text-center py-2 rounded-xl text-xs font-bold bg-[#1D8B94] text-white hover:bg-[#4FB8B4] transition"
-                        >
-                          مشاهده و رزرو نوبت (پیش‌نمایش)
-                        </a>
+                      <div
+                        className={
+                          isDark
+                            ? "pt-2 border-t border-white/10 flex items-center justify-between text-[11px] text-[#98D8D0]"
+                            : "pt-2 border-t border-[#98D8D0]/40 flex items-center justify-between text-[11px] text-[#1D8B94]"
+                        }
+                      >
+                        <span className="opacity-75">آدرس پورتال:</span>
+                        <span dir="ltr" className="font-mono truncate max-w-[160px]">
+                          /book/{profileSlug || userSlug}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -3151,7 +3230,13 @@ export default function FreelancerDashboardPage() {
             }
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <h3 className="font-bold text-base">جزئیات رزرو (#{selectedBooking.id})</h3>
+              <h3 className="font-bold text-base">
+                جزئیات رزرو{" "}
+                {(() => {
+                  const rowIdx = filteredBookings.findIndex((item) => item.id === selectedBooking.id);
+                  return rowIdx >= 0 ? `(#${formatPersianNumber(rowIdx + 1)})` : "";
+                })()}
+              </h3>
               <button
                 type="button"
                 onClick={() => setSelectedBooking(null)}

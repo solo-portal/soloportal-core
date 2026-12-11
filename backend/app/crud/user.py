@@ -1,9 +1,11 @@
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.security import get_password_hash
+from app.models.service import Service
+from app.models.time_slot import TimeSlot
 from app.models.user import User
-from app.schemas.user import UserCreate, UserUpdate
+from app.schemas.user import UserCreate, UserDirectoryRead, UserUpdate
 
 
 def get_user_by_email(db: Session, email: str) -> User | None:
@@ -28,6 +30,54 @@ def search_users(db: Session, query: str | None = None, limit: int = 50) -> list
         )
     stmt = stmt.order_by(User.id.desc()).limit(limit)
     return list(db.scalars(stmt).all())
+
+
+def search_users_with_stats(
+    db: Session, query: str | None = None, limit: int = 50
+) -> list[UserDirectoryRead]:
+    """جستجوی متخصصان فعال به همراه تعداد خدمات فعال، وقت‌های آزاد و نزدیک‌ترین زمان خالی."""
+    users = search_users(db, query=query, limit=limit)
+    if not users:
+        return []
+
+    user_ids = [u.id for u in users]
+
+    service_rows = db.execute(
+        select(Service.user_id, func.count(Service.id))
+        .where(Service.user_id.in_(user_ids), Service.is_active == True)
+        .group_by(Service.user_id)
+    ).all()
+    service_counts = {uid: count for uid, count in service_rows}
+
+    slot_rows = db.execute(
+        select(
+            TimeSlot.user_id,
+            func.count(TimeSlot.id),
+            func.min(TimeSlot.start_time),
+        )
+        .join(Service, TimeSlot.service_id == Service.id)
+        .where(
+            TimeSlot.user_id.in_(user_ids),
+            TimeSlot.is_booked == False,
+            Service.is_active == True,
+        )
+        .group_by(TimeSlot.user_id)
+    ).all()
+    slot_stats = {uid: (count, next_slot) for uid, count, next_slot in slot_rows}
+
+    results: list[UserDirectoryRead] = []
+    for user in users:
+        slots_count, next_slot = slot_stats.get(user.id, (0, None))
+        results.append(
+            UserDirectoryRead.model_validate(user).model_copy(
+                update={
+                    "active_services_count": service_counts.get(user.id, 0),
+                    "available_slots_count": slots_count,
+                    "next_available_slot": next_slot,
+                }
+            )
+        )
+    return results
 
 
 def create_user(db: Session, user_in: UserCreate) -> User:
