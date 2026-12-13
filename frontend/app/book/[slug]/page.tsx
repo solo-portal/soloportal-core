@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import BookingClient from "./BookingClient";
 
 export function generateStaticParams() {
-  return [{ slug: "shaghayegh" }];
+  return [{ slug: "demo" }];
 }
 
 export default function BookingSlugPage() {

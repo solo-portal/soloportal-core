@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user
@@ -12,6 +14,7 @@ from app.crud.booking import (
     request_cancel_booking,
     withdraw_cancel_request,
 )
+from app.crud.time_slot import ensure_utc
 from app.db.session import get_db
 from app.models.booking import Booking
 from app.models.review import Review
@@ -21,6 +24,10 @@ from app.schemas.review import ReviewCreate, ReviewRead
 from app.services.notifications import create_notification, send_email_safe
 
 router = APIRouter(prefix="/bookings", tags=["bookings"])
+
+
+def _get_booking_for_update(db: Session, booking_id: int) -> Booking | None:
+    return db.scalar(select(Booking).where(Booking.id == booking_id).with_for_update())
 
 
 @router.post("", response_model=BookingRead, status_code=status.HTTP_201_CREATED)
@@ -39,6 +46,11 @@ def book_time_slot(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="شما نمی‌توانید نوبت‌های پورتال خودتان را رزرو کنید.",
             ) from exc
+        if str(exc) == "EXPIRED_SLOT":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="این بازه زمانی منقضی شده و دیگر قابل رزرو نیست.",
+            ) from exc
         raise
     if not booking:
         raise HTTPException(
@@ -48,15 +60,20 @@ def book_time_slot(
 
     service_title = booking.slot.service.title if booking.slot and booking.slot.service else "جلسه مشاوره"
     if booking.slot and booking.slot.user_id:
+        is_pending_pay = booking.payment_status == "PENDING"
         create_notification(
             db,
             user_id=booking.slot.user_id,
-            title="رزرو جدید ثبت شد",
-            message=f"{booking.client_name} نوبت جدیدی برای «{service_title}» ثبت کرد.",
+            title="رزرو جدید در انتظار پرداخت" if is_pending_pay else "رزرو جدید ثبت شد",
+            message=(
+                f"{booking.client_name} نوبت جدیدی برای «{service_title}» ثبت کرد (در انتظار پرداخت)."
+                if is_pending_pay
+                else f"{booking.client_name} نوبت جدیدی برای «{service_title}» ثبت کرد."
+            ),
             notif_type="booking_new",
             booking_id=booking.id,
         )
-        if booking.slot.user and booking.slot.user.email:
+        if not is_pending_pay and booking.slot.user and booking.slot.user.email:
             background_tasks.add_task(
                 send_email_safe,
                 booking.slot.user.email,
@@ -64,21 +81,31 @@ def book_time_slot(
                 f"سلام {booking.slot.user.full_name}،\nرزرو جدیدی توسط {booking.client_name} برای «{service_title}» ثبت شد.",
             )
 
-    create_notification(
-        db,
-        user_id=current_user.id,
-        title="نوبت شما با موفقیت ثبت شد",
-        message=f"رزرو شما برای «{service_title}» با کد پیگیری SP-{booking.id} ثبت گردید.",
-        notif_type="booking_confirmed",
-        booking_id=booking.id,
-    )
-    background_tasks.add_task(
-        send_email_safe,
-        booking.client_email,
-        f"تایید رزرو نوبت (SP-{booking.id})",
-        f"سلام {booking.client_name}،\nرزرو شما برای «{service_title}» با موفقیت ثبت شد."
-        + (f"\nلینک جلسه آنلاین: {booking.meeting_link}" if booking.meeting_link else ""),
-    )
+    if booking.payment_status == "FREE":
+        create_notification(
+            db,
+            user_id=current_user.id,
+            title="نوبت شما با موفقیت ثبت شد",
+            message=f"رزرو شما برای «{service_title}» با کد پیگیری SP-{booking.id} ثبت گردید.",
+            notif_type="booking_confirmed",
+            booking_id=booking.id,
+        )
+        background_tasks.add_task(
+            send_email_safe,
+            booking.client_email,
+            f"تایید رزرو نوبت (SP-{booking.id})",
+            f"سلام {booking.client_name}،\nرزرو شما برای «{service_title}» با موفقیت ثبت شد."
+            + (f"\nلینک جلسه آنلاین: {booking.meeting_link}" if booking.meeting_link else ""),
+        )
+    else:
+        create_notification(
+            db,
+            user_id=current_user.id,
+            title="نوبت در انتظار پرداخت ثبت شد",
+            message=f"رزرو «{service_title}» با کد پیگیری SP-{booking.id} ثبت شد؛ پس از پرداخت، لینک جلسه در دسترس خواهد بود.",
+            notif_type="booking_pending",
+            booking_id=booking.id,
+        )
     return booking
 
 
@@ -110,7 +137,7 @@ def get_host_dashboard_stats(
     now = datetime.now(timezone.utc)
     active_statuses = ("CONFIRMED", "CANCEL_PENDING_HOST", "CANCEL_PENDING_CLIENT")
     confirmed = [b for b in bookings if b.status in active_statuses]
-    upcoming = [b for b in confirmed if b.slot and b.slot.start_time >= now]
+    upcoming = [b for b in confirmed if b.slot and ensure_utc(b.slot.start_time) >= now]
     total_revenue = sum(
         b.amount_paid for b in confirmed if b.payment_status == "PAID"
     )
@@ -135,7 +162,7 @@ def delete_booking(
     current_user: User = Depends(get_current_user),
 ):
     """لغو رزرو توسط مشتری ثبت‌کننده یا فریلنسر صاحب بازه زمانی."""
-    booking = db.get(Booking, booking_id)
+    booking = _get_booking_for_update(db, booking_id)
     if not booking:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -205,7 +232,7 @@ def approve_booking_cancellation(
     current_user: User = Depends(get_current_user),
 ):
     """تایید نهایی درخواست لغو توسط طرف مقابل و آزادسازی بازه زمانی."""
-    booking = db.get(Booking, booking_id)
+    booking = _get_booking_for_update(db, booking_id)
     if not booking:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -277,7 +304,7 @@ def withdraw_booking_cancellation(
     current_user: User = Depends(get_current_user),
 ):
     """بازگشت از درخواست لغو (انصراف درخواست‌دهنده یا رد درخواست توسط طرف مقابل)."""
-    booking = db.get(Booking, booking_id)
+    booking = _get_booking_for_update(db, booking_id)
     if not booking:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -299,6 +326,18 @@ def withdraw_booking_cancellation(
         )
 
     restored = withdraw_cancel_request(db, booking)
+    other_user_id = (
+        booking.slot.user_id if (is_client and booking.slot) else booking.client_id
+    )
+    if other_user_id and other_user_id != current_user.id:
+        create_notification(
+            db,
+            user_id=other_user_id,
+            title="درخواست لغو نوبت منتفی شد",
+            message=f"درخواست لغو نوبت SP-{booking.id} پس گرفته یا رد شد و نوبت تاییدشده باقی ماند.",
+            notif_type="cancel_withdrawn",
+            booking_id=booking.id,
+        )
     return {
         "message": "Cancellation request withdrawn and booking restored.",
         "booking_id": restored.id,
@@ -370,11 +409,12 @@ def update_booking_meeting_link(
 @router.post("/{booking_id}/pay", response_model=BookingRead)
 def pay_booking_sandbox(
     booking_id: int,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """شبیه‌سازی پرداخت موفق در درگاه آزمایشی (Sandbox) برای رزروهای غیررایگان."""
-    booking = db.get(Booking, booking_id)
+    booking = _get_booking_for_update(db, booking_id)
     if not booking:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -387,10 +427,10 @@ def pay_booking_sandbox(
             detail="Only the booking client can complete payment.",
         )
 
-    if booking.status == "CANCELLED":
+    if booking.status != "CONFIRMED":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot pay for a cancelled booking.",
+            detail="Cannot pay for a cancelled or cancel-pending booking.",
         )
 
     if booking.payment_status != "PENDING":
@@ -399,13 +439,22 @@ def pay_booking_sandbox(
             detail="Booking is already paid or free.",
         )
 
+    if booking.slot and ensure_utc(booking.slot.start_time) <= datetime.now(timezone.utc):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="این بازه زمانی منقضی شده و دیگر قابل پرداخت نیست.",
+        )
+
     price = booking.slot.service.price if booking.slot and booking.slot.service else 0
     booking.payment_status = "PAID"
     booking.amount_paid = price
+    if not booking.meeting_link and booking.slot and booking.slot.service and booking.slot.service.meeting_link:
+        booking.meeting_link = booking.slot.service.meeting_link
     db.add(booking)
     db.commit()
     db.refresh(booking)
 
+    service_title = booking.slot.service.title if booking.slot and booking.slot.service else "جلسه مشاوره"
     if booking.slot and booking.slot.user_id:
         create_notification(
             db,
@@ -415,6 +464,21 @@ def pay_booking_sandbox(
             notif_type="payment_paid",
             booking_id=booking.id,
         )
+        if booking.slot.user and booking.slot.user.email:
+            background_tasks.add_task(
+                send_email_safe,
+                booking.slot.user.email,
+                f"رزرو پرداخت و قطعی شد: {service_title}",
+                f"سلام {booking.slot.user.full_name}،\nرزرو {booking.client_name} برای «{service_title}» (SP-{booking.id}) پرداخت و قطعی شد.",
+            )
+
+    background_tasks.add_task(
+        send_email_safe,
+        booking.client_email,
+        f"تایید پرداخت و رزرو نوبت (SP-{booking.id})",
+        f"سلام {booking.client_name}،\nپرداخت شما برای «{service_title}» با کد SP-{booking.id} ثبت شد."
+        + (f"\nلینک جلسه آنلاین: {booking.meeting_link}" if booking.meeting_link else ""),
+    )
 
     return booking
 
@@ -426,7 +490,7 @@ def cancel_unpaid_booking_sandbox(
     current_user: User = Depends(get_current_user),
 ):
     """انصراف از پرداخت در درگاه آزمایشی: لغو فوری رزرو پرداخت‌نشده و آزادسازی بازه زمانی."""
-    booking = db.get(Booking, booking_id)
+    booking = _get_booking_for_update(db, booking_id)
     if not booking:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -480,6 +544,12 @@ def submit_booking_review(
             detail="Cannot review a cancelled booking.",
         )
 
+    if booking.payment_status == "PENDING":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="پس از تکمیل پرداخت می‌توانید امتیاز و نظر ثبت کنید.",
+        )
+
     if booking.review is not None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -501,7 +571,14 @@ def submit_booking_review(
         comment=payload.comment.strip() if payload.comment else None,
     )
     db.add(review)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Review already submitted for this booking.",
+        ) from exc
     db.refresh(review)
 
     create_notification(

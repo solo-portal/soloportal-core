@@ -1,6 +1,8 @@
+from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
+from app.crud.time_slot import ensure_utc
 from app.models.booking import Booking
 from app.models.time_slot import TimeSlot
 from app.schemas.booking import BookingCreate
@@ -15,15 +17,23 @@ def create_booking(
     if not slot or slot.is_booked:
         return None  # بازه وجود ندارد یا قبلاً رزرو شده است
 
-    # ۲. بررسی تطابق خدمت انتخابی با خدمت تعیین‌شده برای این بازه زمانی
+    # ۲. بررسی تطابق خدمت و فعال بودن خدمت و میزبان
     if slot.service_id != booking_in.service_id:
         return None
+    if not slot.service or not slot.service.is_active:
+        return None
+    if not slot.user or not slot.user.is_active:
+        return None
 
-    # ۳. کاربر لاگین‌شده نمی‌تواند بازه زمانی تعریف‌شده توسط خودش را رزرو کند
+    # ۳. بررسی منقضی نشدن زمان شروع بازه
+    if ensure_utc(slot.start_time) <= datetime.now(timezone.utc):
+        raise ValueError("EXPIRED_SLOT")
+
+    # ۴. کاربر لاگین‌شده نمی‌تواند بازه زمانی تعریف‌شده توسط خودش را رزرو کند
     if client_id is not None and slot.user_id == client_id:
         raise ValueError("SELF_BOOKING")
 
-    # ۴. ثبت رزرو (کپی خودکار لینک جلسه از خدمت و تعیین وضعیت پرداخت اولیه)
+    # ۵. ثبت رزرو (لینک جلسه فقط پس از پرداخت یا برای خدمات رایگان نمایش داده می‌شود)
     default_meeting_link = slot.service.meeting_link if slot.service else None
     service_price = slot.service.price if slot.service else 0
     initial_payment_status = "PENDING" if service_price > 0 else "FREE"
@@ -35,7 +45,7 @@ def create_booking(
         client_email=str(booking_in.client_email).lower().strip(),
         client_phone=booking_in.client_phone.strip(),
         notes=booking_in.notes.strip() if booking_in.notes else None,
-        meeting_link=default_meeting_link,
+        meeting_link=default_meeting_link if initial_payment_status == "FREE" else None,
         payment_status=initial_payment_status,
         amount_paid=0,
         status="CONFIRMED",
@@ -57,6 +67,7 @@ def get_user_bookings(db: Session, client_id: int) -> list[Booking]:
         .options(
             joinedload(Booking.slot).joinedload(TimeSlot.service),
             joinedload(Booking.slot).joinedload(TimeSlot.user),
+            joinedload(Booking.client),
             joinedload(Booking.review),
         )
         .where(Booking.client_id == client_id)
@@ -72,6 +83,7 @@ def get_host_bookings(db: Session, host_user_id: int) -> list[Booking]:
         .join(TimeSlot, Booking.slot_id == TimeSlot.id)
         .options(
             joinedload(Booking.slot).joinedload(TimeSlot.service),
+            joinedload(Booking.slot).joinedload(TimeSlot.user),
             joinedload(Booking.client),
             joinedload(Booking.review),
         )
@@ -104,7 +116,9 @@ def withdraw_cancel_request(db: Session, booking: Booking) -> Booking:
 def cancel_booking(db: Session, booking: Booking) -> Booking:
     """لغو رزرو با حفظ تاریخچه (تغییر وضعیت به CANCELLED) و آزاد کردن بازه زمانی."""
     booking.status = "CANCELLED"
-    slot = db.get(TimeSlot, booking.slot_id)
+    slot = db.scalar(
+        select(TimeSlot).where(TimeSlot.id == booking.slot_id).with_for_update()
+    )
     if slot:
         slot.is_booked = False
 

@@ -11,6 +11,10 @@ interface SpecialistUser {
   slug: string;
   bio?: string | null;
   avatar_url?: string | null;
+  province?: string | null;
+  city?: string | null;
+  education?: string | null;
+  experience_years?: number | null;
   available_slots_count?: number;
   active_services_count?: number;
   next_available_slot?: string | null;
@@ -135,7 +139,9 @@ export default function SpecialistsSearchPage() {
           setError("امکان برقراری ارتباط با سرور وجود ندارد.");
         }
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     }, 300);
 
@@ -261,7 +267,7 @@ export default function SpecialistsSearchPage() {
                   ورود
                 </Link>
                 <Link
-                  href="/login?mode=register"
+                  href="/login?mode=register&redirect=/book"
                   className="text-xs font-bold px-4 py-2 rounded-xl bg-[#1D8B94] hover:bg-[#4FB8B4] text-white shadow-sm transition"
                 >
                   شروع رایگان
@@ -400,14 +406,20 @@ export default function SpecialistsSearchPage() {
                       : "h-48 animate-pulse rounded-3xl border border-white bg-white/80 p-6"
                   }
                 >
-                  <div className="h-5 w-2/3 rounded bg-white/10" />
-                  <div className="mt-3 h-4 w-1/2 rounded bg-white/10" />
-                  <div className="mt-10 h-9 w-full rounded-xl bg-white/10" />
+                  <div className={isDark ? "h-5 w-2/3 rounded bg-white/10" : "h-5 w-2/3 rounded bg-[#98D8D0]/35"} />
+                  <div className={isDark ? "mt-3 h-4 w-1/2 rounded bg-white/10" : "mt-3 h-4 w-1/2 rounded bg-[#98D8D0]/30"} />
+                  <div className={isDark ? "mt-10 h-9 w-full rounded-xl bg-white/10" : "mt-10 h-9 w-full rounded-xl bg-[#98D8D0]/30"} />
                 </div>
               ))}
             </div>
           ) : error ? (
-            <div className="rounded-3xl border border-rose-500/30 bg-rose-500/15 p-6 text-center text-sm text-rose-300">
+            <div
+              className={
+                isDark
+                  ? "rounded-3xl border border-rose-500/30 bg-rose-500/15 p-6 text-center text-sm text-rose-300"
+                  : "rounded-3xl border border-rose-500/30 bg-rose-500/10 p-6 text-center text-sm text-rose-700"
+              }
+            >
               {error}
             </div>
           ) : visibleUsers.length === 0 ? (
@@ -505,6 +517,47 @@ export default function SpecialistsSearchPage() {
                       >
                         {specialist.headline ? specialist.headline : "مشاور و متخصص در سولوپورتال"}
                       </p>
+
+                      {(specialist.province ||
+                        specialist.city ||
+                        (specialist.experience_years !== null && specialist.experience_years !== undefined) ||
+                        specialist.education) && (
+                        <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px]">
+                          {(specialist.province || specialist.city) && (
+                            <span
+                              className={
+                                isDark
+                                  ? "px-2 py-0.5 rounded-lg bg-white/5 border border-white/10 text-[#E2F4F0]/80"
+                                  : "px-2 py-0.5 rounded-lg bg-[#F2F8F6] border border-[#98D8D0]/50 text-[#0A3D4A]"
+                              }
+                            >
+                              {[specialist.province, specialist.city].filter(Boolean).join("، ")}
+                            </span>
+                          )}
+                          {specialist.experience_years !== null && specialist.experience_years !== undefined && (
+                            <span
+                              className={
+                                isDark
+                                  ? "px-2 py-0.5 rounded-lg bg-white/5 border border-white/10 text-[#98D8D0]"
+                                  : "px-2 py-0.5 rounded-lg bg-[#E2F4F0]/70 border border-[#98D8D0]/50 text-[#1D8B94]"
+                              }
+                            >
+                              {specialist.experience_years.toLocaleString("fa-IR")} سال سابقه
+                            </span>
+                          )}
+                          {specialist.education && (
+                            <span
+                              className={
+                                isDark
+                                  ? "px-2 py-0.5 rounded-lg bg-white/5 border border-white/10 text-[#E2F4F0]/75 truncate max-w-[180px]"
+                                  : "px-2 py-0.5 rounded-lg bg-[#F2F8F6] border border-[#98D8D0]/50 text-[#0A3D4A]/85 truncate max-w-[180px]"
+                              }
+                            >
+                              {specialist.education}
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                       {((specialist.active_services_count ?? 0) > 0 || specialist.next_available_slot) && (
                         <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">

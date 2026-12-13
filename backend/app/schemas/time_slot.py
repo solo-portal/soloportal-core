@@ -1,4 +1,4 @@
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timezone
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.service import ServiceRead
@@ -10,6 +10,16 @@ class TimeSlotBase(BaseModel):
 
     @model_validator(mode="after")
     def check_time_order(self) -> "TimeSlotBase":
+        self.start_time = (
+            self.start_time.replace(tzinfo=timezone.utc)
+            if self.start_time.tzinfo is None
+            else self.start_time.astimezone(timezone.utc)
+        )
+        self.end_time = (
+            self.end_time.replace(tzinfo=timezone.utc)
+            if self.end_time.tzinfo is None
+            else self.end_time.astimezone(timezone.utc)
+        )
         if self.end_time <= self.start_time:
             raise ValueError("end_time must be after start_time")
         return self

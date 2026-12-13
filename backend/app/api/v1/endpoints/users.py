@@ -1,5 +1,7 @@
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.deps import get_current_user
@@ -13,6 +15,7 @@ from app.crud.time_slot import (
     create_bulk_time_slots,
     create_user_time_slot,
     delete_time_slot,
+    ensure_utc,
     get_available_slots_by_user_id,
     has_overlapping_slot,
 )
@@ -24,6 +27,7 @@ from app.crud.user import (
     update_user,
 )
 from app.db.session import get_db
+from app.models.booking import Booking
 from app.models.review import Review
 from app.models.service import Service
 from app.models.time_slot import TimeSlot
@@ -36,7 +40,7 @@ from app.schemas.time_slot import (
     TimeSlotCreate,
     TimeSlotRead,
 )
-from app.schemas.user import UserCreate, UserDirectoryRead, UserRead, UserUpdate
+from app.schemas.user import UserCreate, UserDirectoryRead, UserPublicRead, UserRead, UserUpdate
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -52,7 +56,7 @@ def list_or_search_users(
 
 @router.post("", response_model=UserRead, status_code=status.HTTP_201_CREATED)
 def register_user(user_in: UserCreate, db: Session = Depends(get_db)):
-    if get_user_by_email(db, email=user_in.email):
+    if get_user_by_email(db, email=str(user_in.email).lower().strip()):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="User with this email already exists.",
@@ -64,7 +68,14 @@ def register_user(user_in: UserCreate, db: Session = Depends(get_db)):
             detail="User with this slug already exists.",
         )
 
-    return create_user(db, user_in=user_in)
+    try:
+        return create_user(db, user_in=user_in)
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User with this email or slug already exists.",
+        ) from exc
 
 
 @router.put("/me", response_model=UserRead)
@@ -82,13 +93,20 @@ def update_my_profile(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="User with this slug already exists.",
             )
-    return update_user(db, user=current_user, user_in=user_in)
+    try:
+        return update_user(db, user=current_user, user_in=user_in)
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User with this slug already exists.",
+        ) from exc
 
 
-@router.get("/{slug}", response_model=UserRead)
+@router.get("/{slug}", response_model=UserPublicRead)
 def read_user_profile(slug: str, db: Session = Depends(get_db)):
     user = get_user_by_slug(db, slug=slug.lower().strip())
-    if not user:
+    if not user or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found.",
@@ -168,9 +186,18 @@ def create_slot_for_user(
             detail="Cannot create a time slot for an inactive service.",
         )
 
-    # 2. اعتبارسنجی همخوانی مدت زمان اسلات با مدت زمان سرویس
-    slot_duration = int((slot_in.end_time - slot_in.start_time).total_seconds() / 60)
-    if slot_duration != service.duration_minutes:
+    # 2. اعتبارسنجی گذشته نبودن زمان شروع اسلات
+    if ensure_utc(slot_in.start_time) <= datetime.now(timezone.utc):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="نمی‌توانید بازه زمانی را در تاریخ یا ساعت گذشته ثبت کنید.",
+        )
+
+    # 3. اعتبارسنجی همخوانی دقیق مدت زمان اسلات با مدت زمان سرویس
+    expected_delta = timedelta(minutes=service.duration_minutes)
+    actual_delta = slot_in.end_time - slot_in.start_time
+    if actual_delta != expected_delta:
+        slot_duration = int(actual_delta.total_seconds() // 60)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Slot duration ({slot_duration} minutes) does not match service duration ({service.duration_minutes} minutes).",
@@ -293,6 +320,25 @@ def delete_user_service(
     service = db.get(Service, service_id)
     if not service or service.user_id != user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Service not found.")
+
+    active_booking = db.scalar(
+        select(Booking.id).where(
+            Booking.service_id == service.id,
+            Booking.status != "CANCELLED",
+        ).limit(1)
+    )
+    booked_slot = db.scalar(
+        select(TimeSlot.id).where(
+            TimeSlot.service_id == service.id,
+            TimeSlot.is_booked == True,
+        ).limit(1)
+    )
+    if active_booking is not None or booked_slot is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="امکان حذف خدمتی که دارای رزرو فعال است وجود ندارد.",
+        )
+
     delete_service(db, service=service)
     return {"message": "Service deleted successfully."}
 
@@ -333,8 +379,9 @@ def list_user_reviews(slug: str, db: Session = Depends(get_db)):
 
     stmt = (
         select(Review)
+        .join(Booking, Review.booking_id == Booking.id)
         .options(joinedload(Review.booking), joinedload(Review.client))
-        .where(Review.host_id == user.id)
+        .where(Review.host_id == user.id, Booking.status != "CANCELLED")
         .order_by(Review.created_at.desc(), Review.id.desc())
     )
     reviews = list(db.scalars(stmt).all())

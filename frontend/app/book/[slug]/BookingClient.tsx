@@ -7,11 +7,15 @@ import { apiRequest, ApiError } from "@/lib/api";
 interface FreelancerProfile {
   id: number;
   full_name: string;
-  email: string;
+  email?: string;
   slug: string;
   headline?: string | null;
   bio?: string | null;
   avatar_url?: string | null;
+  province?: string | null;
+  city?: string | null;
+  education?: string | null;
+  experience_years?: number | null;
 }
 
 interface ReviewItem {
@@ -110,6 +114,7 @@ export default function DynamicBookingPage() {
         day: "numeric",
         hour: "2-digit",
         minute: "2-digit",
+        timeZone: "Asia/Tehran",
       });
     } catch {
       return isoString;
@@ -191,7 +196,34 @@ export default function DynamicBookingPage() {
 
     // اگر کاربر لاگین کرده باشد، نام و ایمیلش به‌صورت خودکار پر می‌شود
     const token = localStorage.getItem("soloportal_token");
-    if (token) setIsLoggedIn(true);
+    if (token) {
+      setShowAuthModal(false);
+      setIsLoggedIn(true);
+      apiRequest<{
+        id?: number;
+        slug?: string;
+        full_name?: string;
+        email?: string;
+        phone_number?: string | null;
+      }>("/auth/me", { method: "GET" }, true)
+        .then((me) => {
+          setLoggedInUser({
+            id: me.id,
+            slug: me.slug,
+            fullName: me.full_name,
+            email: me.email,
+          });
+          if (me.full_name) setClientName((prev) => prev || me.full_name || "");
+          if (me.email) setClientEmail((prev) => prev || me.email || "");
+          if (me.phone_number) setClientPhone((prev) => prev || me.phone_number || "");
+        })
+        .catch((err) => {
+          if (err instanceof ApiError && err.status === 401) {
+            setIsLoggedIn(false);
+            setLoggedInUser(null);
+          }
+        });
+    }
     const savedUser = localStorage.getItem("soloportal_demo_user");
     if (savedUser) {
       try {
@@ -214,6 +246,9 @@ export default function DynamicBookingPage() {
           const draft = JSON.parse(draftRaw);
           if (draft.selectedServiceId) setSelectedServiceId(draft.selectedServiceId);
           if (draft.selectedSlotId) setSelectedSlotId(draft.selectedSlotId);
+          if (draft.selectedDayKey) setSelectedDayKey(draft.selectedDayKey);
+          if (draft.clientName) setClientName(draft.clientName);
+          if (draft.clientEmail) setClientEmail(draft.clientEmail);
           if (draft.clientPhone) setClientPhone(draft.clientPhone);
           if (draft.notes) setNotes(draft.notes);
           if (draft.step === 2 || draft.step === 3) setStep(draft.step);
@@ -269,7 +304,9 @@ export default function DynamicBookingPage() {
         `/users/${slug}/slots?service_id=${selectedServiceId}`,
         { method: "GET" }
       );
-      const available = (Array.isArray(data) ? data : []).filter((s) => !s.is_booked);
+      const available = (Array.isArray(data) ? data : []).filter(
+        (s) => !s.is_booked && new Date(s.start_time).getTime() > Date.now()
+      );
       setSlots(available);
     } catch {
       setSlots([]);
@@ -294,6 +331,14 @@ export default function DynamicBookingPage() {
     services.find((s) => s.id === selectedServiceId) || services[0] || null;
   const selectedSlot =
     slots.find((sl) => sl.id === selectedSlotId) || null;
+  const isOwnerPreview = Boolean(
+    isPreviewMode &&
+      isLoggedIn &&
+      freelancer &&
+      loggedInUser &&
+      ((loggedInUser.id && loggedInUser.id === freelancer.id) ||
+        (loggedInUser.slug && loggedInUser.slug === freelancer.slug))
+  );
 
   const handleConfirmBooking = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -335,7 +380,7 @@ export default function DynamicBookingPage() {
       );
 
       setConfirmedSlotSnapshot(selectedSlot);
-      setConfirmedMeetingLink(created.meeting_link || selectedService.meeting_link || "");
+      setConfirmedMeetingLink(created.meeting_link || "");
       // حذف فوری اسلات رزروشده از لیست اسلات‌های آزاد در حافظه صفحه
       setSlots((prev) => prev.filter((s) => s.id !== selectedSlot.id));
 
@@ -368,12 +413,18 @@ export default function DynamicBookingPage() {
     setIsProcessingPayment(true);
     setFormError("");
     try {
-      await apiRequest(`/bookings/${pendingPaymentBookingId}/pay`, { method: "POST" }, true);
+      const paid = await apiRequest<BookingResponse>(
+        `/bookings/${pendingPaymentBookingId}/pay`,
+        { method: "POST" },
+        true
+      );
       setConfirmedPaymentStatus("PAID");
+      setConfirmedMeetingLink(paid.meeting_link || "");
       setConfirmedBookingId(pendingPaymentBookingId);
       setPendingPaymentBookingId(null);
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 401) {
+        setPendingPaymentBookingId(null);
         setIsLoggedIn(false);
         setLoggedInUser(null);
         setShowAuthModal(true);
@@ -397,6 +448,12 @@ export default function DynamicBookingPage() {
       setConfirmedSlotSnapshot(null);
       setFormError("پرداخت در درگاه آزمایشی لغو شد و نوبت ثبت نگردید.");
     } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 401) {
+        setPendingPaymentBookingId(null);
+        setIsLoggedIn(false);
+        setLoggedInUser(null);
+        setShowAuthModal(true);
+      }
       setFormError(
         err instanceof Error ? err.message : "خطا در انصراف از پرداخت."
       );
@@ -448,8 +505,8 @@ export default function DynamicBookingPage() {
             : "w-full border-b backdrop-blur-md sticky top-0 z-50 border-white/60 bg-white/80"
         }
       >
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
-          <a href="/" className="flex items-center gap-3">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3">
+          <a href="/" className="flex items-center gap-2.5 sm:gap-3 shrink-0">
             <div
               className={
                 isDark
@@ -497,8 +554,8 @@ export default function DynamicBookingPage() {
                 href="/book"
                 className={
                   isDark
-                    ? "text-xs sm:text-sm font-medium px-3.5 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/15 text-[#98D8D0] transition"
-                    : "text-xs sm:text-sm font-medium px-3.5 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#1D8B94] transition"
+                    ? "text-xs sm:text-sm font-medium px-3 sm:px-3.5 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/15 text-[#98D8D0] whitespace-nowrap transition"
+                    : "text-xs sm:text-sm font-medium px-3 sm:px-3.5 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#1D8B94] whitespace-nowrap transition"
                 }
               >
                 جستجوی متخصصان
@@ -510,8 +567,8 @@ export default function DynamicBookingPage() {
                 href="/dashboard?tab=my-bookings"
                 className={
                   isDark
-                    ? "text-xs sm:text-sm font-medium px-3.5 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/15 text-[#98D8D0] transition"
-                    : "text-xs sm:text-sm font-medium px-3.5 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#1D8B94] transition"
+                    ? "text-xs sm:text-sm font-medium px-3 sm:px-3.5 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/15 text-[#98D8D0] whitespace-nowrap transition"
+                    : "text-xs sm:text-sm font-medium px-3 sm:px-3.5 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#1D8B94] whitespace-nowrap transition"
                 }
               >
                 نوبت‌های من
@@ -522,8 +579,8 @@ export default function DynamicBookingPage() {
               href="/"
               className={
                 isDark
-                  ? "text-xs sm:text-sm font-medium px-4 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-[#E2F4F0] transition"
-                  : "text-xs sm:text-sm font-medium px-4 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#04222B] transition"
+                  ? "text-xs sm:text-sm font-medium px-3 sm:px-4 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-[#E2F4F0] whitespace-nowrap transition"
+                  : "text-xs sm:text-sm font-medium px-3 sm:px-4 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#04222B] whitespace-nowrap transition"
               }
             >
               صفحه اصلی
@@ -552,7 +609,7 @@ export default function DynamicBookingPage() {
                 : "border p-10 rounded-3xl backdrop-blur-xl bg-white/90 border-white text-center space-y-4"
             }
           >
-            <h2 className="text-lg font-bold text-rose-400">
+            <h2 className={isDark ? "text-lg font-bold text-rose-400" : "text-lg font-bold text-rose-600"}>
               پورتال رزرو برای «{slug}» یافت نشد
             </h2>
             <p className="text-xs opacity-75">
@@ -603,7 +660,7 @@ export default function DynamicBookingPage() {
                 : "border p-10 rounded-3xl backdrop-blur-xl bg-white/90 border-white text-center space-y-4 shadow-xl"
             }
           >
-            <p className="text-base font-bold text-amber-400">
+            <p className={isDark ? "text-base font-bold text-amber-400" : "text-base font-bold text-amber-700"}>
               شما صاحب این پورتال هستید
             </p>
             <p className="text-xs opacity-75">
@@ -646,23 +703,29 @@ export default function DynamicBookingPage() {
                 : "border p-6 sm:p-8 rounded-3xl backdrop-blur-xl bg-white/90 border-white shadow-xl space-y-6"
             }
           >
-            {isPreviewMode &&
-              isLoggedIn &&
-              loggedInUser &&
-              ((loggedInUser.id && loggedInUser.id === freelancer.id) ||
-                (loggedInUser.slug && loggedInUser.slug === freelancer.slug)) && (
-                <div className="px-4 py-3 rounded-2xl bg-amber-500/15 border border-amber-400/30 text-amber-300 text-xs flex flex-wrap items-center justify-between gap-2">
-                  <span>
-                    👁️ حالت پیش‌نمایش پورتال شما — مراجعان صفحه شما را این‌گونه می‌بینند (ثبت رزرو برای خودتان غیرفعال است).
-                  </span>
-                  <a
-                    href="/dashboard"
-                    className="font-bold underline hover:text-white transition"
-                  >
-                    بازگشت به داشبورد
-                  </a>
-                </div>
-              )}
+            {isOwnerPreview && (
+              <div
+                className={
+                  isDark
+                    ? "px-4 py-3 rounded-2xl bg-amber-500/15 border border-amber-400/30 text-amber-300 text-xs flex flex-wrap items-center justify-between gap-2"
+                    : "px-4 py-3 rounded-2xl bg-amber-500/10 border border-amber-500/35 text-amber-800 text-xs flex flex-wrap items-center justify-between gap-2"
+                }
+              >
+                <span>
+                  حالت پیش‌نمایش پورتال شما — مراجعان صفحه شما را این‌گونه می‌بینند (ثبت رزرو برای خودتان غیرفعال است).
+                </span>
+                <a
+                  href="/dashboard"
+                  className={
+                    isDark
+                      ? "font-bold underline hover:text-white transition"
+                      : "font-bold underline hover:text-[#04222B] transition"
+                  }
+                >
+                  بازگشت به داشبورد
+                </a>
+              </div>
+            )}
             {/* هدر پروفایل مشاور */}
             <div
               className={
@@ -699,7 +762,13 @@ export default function DynamicBookingPage() {
 
                 <div className="flex flex-wrap items-center gap-2">
                   {reviewsSummary && reviewsSummary.total_reviews > 0 && (
-                    <span className="inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-full font-bold bg-amber-500/15 text-amber-400 border border-amber-400/25">
+                    <span
+                      className={
+                        isDark
+                          ? "inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-full font-bold bg-amber-500/15 text-amber-400 border border-amber-400/25"
+                          : "inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-full font-bold bg-amber-500/10 text-amber-700 border border-amber-500/30"
+                      }
+                    >
                       ★ {reviewsSummary.average_rating.toLocaleString("fa-IR")} ({formatPersianNumber(reviewsSummary.total_reviews)} نظر)
                     </span>
                   )}
@@ -715,6 +784,47 @@ export default function DynamicBookingPage() {
                   </span>
                 </div>
               </div>
+
+              {(freelancer.province ||
+                freelancer.city ||
+                (freelancer.experience_years !== null && freelancer.experience_years !== undefined) ||
+                freelancer.education) && (
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  {(freelancer.province || freelancer.city) && (
+                    <span
+                      className={
+                        isDark
+                          ? "px-2.5 py-1 rounded-xl bg-white/5 border border-white/10 text-[#E2F4F0]/85"
+                          : "px-2.5 py-1 rounded-xl bg-[#F2F8F6] border border-[#98D8D0]/50 text-[#0A3D4A]"
+                      }
+                    >
+                      موقعیت: {[freelancer.province, freelancer.city].filter(Boolean).join("، ")}
+                    </span>
+                  )}
+                  {freelancer.experience_years !== null && freelancer.experience_years !== undefined && (
+                    <span
+                      className={
+                        isDark
+                          ? "px-2.5 py-1 rounded-xl bg-white/5 border border-white/10 text-[#98D8D0]"
+                          : "px-2.5 py-1 rounded-xl bg-[#E2F4F0] border border-[#98D8D0]/50 text-[#1D8B94]"
+                      }
+                    >
+                      سابقه فعالیت: {formatPersianNumber(freelancer.experience_years)} سال
+                    </span>
+                  )}
+                  {freelancer.education && (
+                    <span
+                      className={
+                        isDark
+                          ? "px-2.5 py-1 rounded-xl bg-white/5 border border-white/10 text-[#E2F4F0]/85"
+                          : "px-2.5 py-1 rounded-xl bg-[#F2F8F6] border border-[#98D8D0]/50 text-[#0A3D4A]"
+                      }
+                    >
+                      تحصیلات: {freelancer.education}
+                    </span>
+                  )}
+                </div>
+              )}
 
               {freelancer.bio && (
                 <p
@@ -895,7 +1005,13 @@ export default function DynamicBookingPage() {
                       در حال دریافت وقت‌های آزاد...
                     </p>
                   ) : slots.length === 0 ? (
-                    <div className="p-6 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-300 text-center">
+                    <div
+                      className={
+                        isDark
+                          ? "p-6 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-300 text-center"
+                          : "p-6 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 text-center"
+                      }
+                    >
                       در حال حاضر هیچ بازه زمانی آزادی برای این خدمت ثبت نشده است.
                     </div>
                   ) : (
@@ -992,6 +1108,34 @@ export default function DynamicBookingPage() {
                     مرحله بعد: وارد کردن مشخصات ←
                   </button>
                 </div>
+              </div>
+            )}
+
+            {/* مرحله ۳: حالت fallback در صورت بارگذاری یا ناموجود شدن اسلات */}
+            {confirmedBookingId === null && step === 3 && (!selectedService || !selectedSlot) && (
+              <div className="py-8 text-center space-y-4">
+                {isLoadingSlots ? (
+                  <p className="text-xs opacity-75">در حال بازیابی اطلاعات بازه زمانی انتخاب‌شده...</p>
+                ) : (
+                  <>
+                    <div
+                      className={
+                        isDark
+                          ? "p-5 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-300"
+                          : "p-5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800"
+                      }
+                    >
+                      بازه زمانی انتخاب‌شده دیگر در دسترس نیست یا منقضی شده است. لطفاً زمان دیگری انتخاب کنید.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setStep(2)}
+                      className="px-5 py-2.5 rounded-xl text-xs font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] text-white cursor-pointer transition"
+                    >
+                      بازگشت به انتخاب زمان
+                    </button>
+                  </>
+                )}
               </div>
             )}
 
@@ -1098,7 +1242,13 @@ export default function DynamicBookingPage() {
                 </div>
 
                 {formError && (
-                  <p className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 px-3 py-2 rounded-xl">
+                  <p
+                    className={
+                      isDark
+                        ? "text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 px-3 py-2 rounded-xl"
+                        : "text-xs text-rose-700 bg-rose-500/10 border border-rose-500/25 px-3 py-2 rounded-xl"
+                    }
+                  >
                     {formError}
                   </p>
                 )}
@@ -1118,19 +1268,10 @@ export default function DynamicBookingPage() {
 
                   <button
                     type="submit"
-                    disabled={
-                      isSubmitting ||
-                      (isPreviewMode &&
-                        isLoggedIn &&
-                        Boolean(
-                          loggedInUser &&
-                            ((loggedInUser.id && loggedInUser.id === freelancer.id) ||
-                              (loggedInUser.slug && loggedInUser.slug === freelancer.slug))
-                        ))
-                    }
+                    disabled={isSubmitting || isOwnerPreview}
                     className="px-7 py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] disabled:opacity-60 text-white shadow-lg cursor-pointer transition"
                   >
-                    {isPreviewMode ? "ثبت نوبت (در پیش‌نمایش غیرفعال)" : isSubmitting ? "در حال ثبت نهایی..." : "تایید و ثبت نهایی نوبت ✓"}
+                    {isOwnerPreview ? "ثبت نوبت (در پیش‌نمایش غیرفعال)" : isSubmitting ? "در حال ثبت نهایی..." : "تایید و ثبت نهایی نوبت ✓"}
                   </button>
                 </div>
               </form>
@@ -1183,7 +1324,17 @@ export default function DynamicBookingPage() {
                   </div>
                   <div className="flex justify-between">
                     <span className="opacity-75">وضعیت پرداخت:</span>
-                    <strong className={confirmedPaymentStatus === "PAID" || confirmedPaymentStatus === "FREE" ? "text-emerald-400" : "text-amber-400"}>
+                    <strong
+                      className={
+                        confirmedPaymentStatus === "PAID" || confirmedPaymentStatus === "FREE"
+                          ? isDark
+                            ? "text-emerald-400"
+                            : "text-emerald-700"
+                          : isDark
+                          ? "text-amber-400"
+                          : "text-amber-700"
+                      }
+                    >
                       {confirmedPaymentStatus === "PAID"
                         ? "پرداخت‌شده ✓"
                         : confirmedPaymentStatus === "FREE" || selectedService.price === 0
@@ -1253,7 +1404,7 @@ export default function DynamicBookingPage() {
                   <h3 className="text-sm font-bold">
                     نظرات مراجعان ({formatPersianNumber(reviewsSummary.total_reviews)})
                   </h3>
-                  <span className="text-xs font-bold text-amber-400">
+                  <span className={isDark ? "text-xs font-bold text-amber-400" : "text-xs font-bold text-amber-600"}>
                     ★ {reviewsSummary.average_rating.toLocaleString("fa-IR")} از ۵
                   </span>
                 </div>
@@ -1269,7 +1420,7 @@ export default function DynamicBookingPage() {
                     >
                       <div className="flex items-center justify-between text-xs">
                         <strong>{rev.client_name}</strong>
-                        <span className="text-amber-400 font-bold">
+                        <span className={isDark ? "text-amber-400 font-bold" : "text-amber-600 font-bold"}>
                           {"★".repeat(rev.rating)}
                         </span>
                       </div>
@@ -1325,11 +1476,15 @@ export default function DynamicBookingPage() {
                         step,
                         selectedServiceId,
                         selectedSlotId,
+                        selectedDayKey,
+                        clientName,
+                        clientEmail,
                         clientPhone,
                         notes,
                       })
                     );
                   }
+                  setShowAuthModal(false);
                   router.push(`/login?redirect=/book/${slug}`);
                 }}
                 className="w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] text-white cursor-pointer transition"
@@ -1369,7 +1524,13 @@ export default function DynamicBookingPage() {
                   شبیه‌سازی پرداخت آنلاین پیش از تایید نهایی نوبت
                 </p>
               </div>
-              <span className="text-[11px] px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-400 font-bold">
+              <span
+                className={
+                  isDark
+                    ? "text-[11px] px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-400 font-bold"
+                    : "text-[11px] px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-700 font-bold"
+                }
+              >
                 آزمایشی
               </span>
             </div>
@@ -1395,12 +1556,18 @@ export default function DynamicBookingPage() {
               </div>
               <div className="flex justify-between pt-2 border-t border-current/10">
                 <span className="opacity-70">مبلغ قابل پرداخت:</span>
-                <strong className="text-sm text-[#4FB8B4]">{formatPrice(selectedService.price)}</strong>
+                <strong className={isDark ? "text-sm text-[#4FB8B4]" : "text-sm text-[#1D8B94]"}>{formatPrice(selectedService.price)}</strong>
               </div>
             </div>
 
             {formError && (
-              <p className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 px-3 py-2 rounded-xl">
+              <p
+                className={
+                  isDark
+                    ? "text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 px-3 py-2 rounded-xl"
+                    : "text-xs text-rose-700 bg-rose-500/10 border border-rose-500/25 px-3 py-2 rounded-xl"
+                }
+              >
                 {formError}
               </p>
             )}

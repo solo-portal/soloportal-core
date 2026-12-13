@@ -34,6 +34,8 @@ def update_service(db: Session, service: Service, service_in: ServiceUpdate) -> 
     for field, value in update_data.items():
         if field == "title" and isinstance(value, str):
             value = value.strip()
+        elif field == "meeting_link":
+            value = value.strip() if isinstance(value, str) and value.strip() else None
         setattr(service, field, value)
     db.add(service)
     db.commit()

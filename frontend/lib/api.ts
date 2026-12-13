@@ -13,6 +13,55 @@ export async function checkBackendHealth() {
   return response.json();
 }
 
+const ERROR_TRANSLATIONS: Record<string, string> = {
+  "Incorrect email or password": "ایمیل یا رمز عبور اشتباه است.",
+  "Incorrect email or password.": "ایمیل یا رمز عبور اشتباه است.",
+  "User with this email already exists.": "حساب کاربری با این ایمیل قبلاً ثبت شده است.",
+  "User with this slug already exists.": "این شناسه پورتال (اسلاگ) قبلاً انتخاب شده است.",
+  "User not found.": "کاربر یا پورتال مورد نظر یافت نشد.",
+  "This time slot overlaps with an existing slot.": "این بازه زمانی با یکی از بازه‌های قبلی شما تداخل دارد.",
+  "Cannot delete a time slot that is already booked.": "امکان حذف بازه‌ای که قبلاً رزرو شده وجود ندارد.",
+  "Cannot create a time slot for an inactive service.": "امکان ثبت بازه زمانی برای خدمت غیرفعال وجود ندارد.",
+  "Cannot create time slots for an inactive service.": "امکان ثبت بازه‌های زمانی برای خدمت غیرفعال وجود ندارد.",
+  "Cannot pay for a cancelled or cancel-pending booking.": "امکان پرداخت برای نوبت لغوشده یا در انتظار تایید لغو وجود ندارد.",
+  "Cannot review a cancelled booking.": "امکان ثبت نظر برای نوبت لغوشده وجود ندارد.",
+  "Review already submitted for this booking.": "نظر شما قبلاً برای این نوبت ثبت شده است.",
+  "Only cancelled bookings can be deleted from history.": "فقط نوبت‌های لغوشده قابل حذف از تاریخچه هستند.",
+  "Booking is already cancelled.": "این نوبت قبلاً لغو شده است.",
+  "Cancellation request is already pending approval.": "درخواست لغو این نوبت قبلاً ثبت شده و در انتظار تایید است.",
+  "Slug must contain only lowercase English letters, numbers, and hyphens.": "اسلاگ فقط باید شامل حروف انگلیسی، عدد و خط تیره (-) باشد.",
+  "Not enough permissions": "شما دسترسی لازم برای انجام این عملیات را ندارید.",
+};
+
+function localizeErrorMessage(raw: string): string {
+  const cleaned = raw.replace(/^Value error,\s*/i, "").trim();
+  if (ERROR_TRANSLATIONS[cleaned]) {
+    return ERROR_TRANSLATIONS[cleaned];
+  }
+  if (cleaned.startsWith("Not enough permissions")) {
+    return "شما دسترسی لازم برای انجام این عملیات را ندارید.";
+  }
+  if (cleaned.includes("does not match service duration")) {
+    return "مدت زمان بازه انتخابی با مدت زمان خدمت هم‌خوانی ندارد.";
+  }
+  if (cleaned.startsWith("String should have at least")) {
+    const match = cleaned.match(/at least (\d+)/);
+    return match
+      ? `متن واردشده باید حداقل ${Number(match[1]).toLocaleString("fa-IR")} کاراکتر باشد.`
+      : "طول مقدار واردشده کمتر از حد مجاز است.";
+  }
+  if (cleaned.startsWith("String should have at most")) {
+    const match = cleaned.match(/at most (\d+)/);
+    return match
+      ? `متن واردشده نمی‌تواند بیشتر از ${Number(match[1]).toLocaleString("fa-IR")} کاراکتر باشد.`
+      : "طول مقدار واردشده بیشتر از حد مجاز است.";
+  }
+  if (cleaned.includes("valid email address")) {
+    return "فرمت نشانی ایمیل واردشده معتبر نیست.";
+  }
+  return cleaned;
+}
+
 export class ApiError extends Error {
   status: number;
 
@@ -59,9 +108,9 @@ export async function apiRequest<T>(
       if (response.status === 409) {
         errorDetail = "این بازه هم‌اکنون رزرو شده است.";
       } else if (typeof errData.detail === "string") {
-        errorDetail = errData.detail;
+        errorDetail = localizeErrorMessage(errData.detail);
       } else if (Array.isArray(errData.detail) && errData.detail[0]?.msg) {
-        errorDetail = errData.detail[0].msg;
+        errorDetail = localizeErrorMessage(String(errData.detail[0].msg));
       }
     } catch {
       if (response.status === 409) {

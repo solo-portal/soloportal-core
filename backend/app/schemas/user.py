@@ -3,6 +3,8 @@ import re
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 SLUG_PATTERN = re.compile(r"^[a-z0-9-]+$")
+PHONE_PATTERN = re.compile(r"^09\d{9}$")
+_PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
 
 def _validate_slug_value(v: str | None) -> str | None:
@@ -14,14 +16,63 @@ def _validate_slug_value(v: str | None) -> str | None:
     return normalized
 
 
+def _validate_phone_value(v: str | None) -> str | None:
+    if v is None:
+        return None
+    cleaned = v.translate(_PERSIAN_DIGITS).strip().replace(" ", "").replace("-", "")
+    if not cleaned:
+        return None
+    if cleaned.startswith("+98"):
+        cleaned = "0" + cleaned[3:]
+    elif cleaned.startswith("98") and len(cleaned) == 12:
+        cleaned = "0" + cleaned[2:]
+    elif cleaned.startswith("9") and len(cleaned) == 10:
+        cleaned = "0" + cleaned
+    if not PHONE_PATTERN.match(cleaned):
+        raise ValueError("شماره موبایل باید معتبر و ۱۱ رقمی باشد (مثلاً 09123456789).")
+    return cleaned
+
+
+def _validate_avatar_url(v: str | None) -> str | None:
+    if v is None:
+        return None
+    cleaned = v.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > 2_500_000:
+        raise ValueError("حجم تصویر پروفایل بیش از حد مجاز است.")
+    if not (
+        cleaned.startswith("https://")
+        or cleaned.startswith("http://")
+        or cleaned.startswith("data:image/")
+    ):
+        raise ValueError("فرمت آدرس تصویر پروفایل معتبر نیست.")
+    return cleaned
+
+
 class UserBase(BaseModel):
     email: EmailStr
-    full_name: str
+    full_name: str = Field(..., min_length=2, max_length=150)
     slug: str = Field(..., min_length=2, max_length=100)
     headline: str | None = Field(default=None, max_length=200)
     bio: str | None = None
     avatar_url: str | None = None
     phone_number: str | None = None
+    birth_date: str | None = Field(default=None, max_length=20)
+    province: str | None = Field(default=None, max_length=100)
+    city: str | None = Field(default=None, max_length=100)
+    education: str | None = Field(default=None, max_length=200)
+    experience_years: int | None = Field(default=None, ge=0, le=70)
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def strip_full_name(cls, v: object) -> object:
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator("avatar_url")
+    @classmethod
+    def validate_avatar(cls, v: str | None) -> str | None:
+        return _validate_avatar_url(v)
 
 
 class UserCreate(UserBase):
@@ -34,6 +85,11 @@ class UserCreate(UserBase):
         assert res is not None
         return res
 
+    @field_validator("phone_number")
+    @classmethod
+    def validate_phone(cls, v: str | None) -> str | None:
+        return _validate_phone_value(v)
+
 
 class UserUpdate(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=150)
@@ -42,11 +98,50 @@ class UserUpdate(BaseModel):
     bio: str | None = None
     avatar_url: str | None = None
     phone_number: str | None = Field(default=None, max_length=20)
+    birth_date: str | None = Field(default=None, max_length=20)
+    province: str | None = Field(default=None, max_length=100)
+    city: str | None = Field(default=None, max_length=100)
+    education: str | None = Field(default=None, max_length=200)
+    experience_years: int | None = Field(default=None, ge=0, le=70)
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def strip_full_name(cls, v: object) -> object:
+        return v.strip() if isinstance(v, str) else v
 
     @field_validator("slug")
     @classmethod
     def validate_slug(cls, v: str | None) -> str | None:
         return _validate_slug_value(v)
+
+    @field_validator("phone_number")
+    @classmethod
+    def validate_phone(cls, v: str | None) -> str | None:
+        return _validate_phone_value(v)
+
+    @field_validator("avatar_url")
+    @classmethod
+    def validate_avatar(cls, v: str | None) -> str | None:
+        return _validate_avatar_url(v)
+
+
+class UserPublicRead(BaseModel):
+    """نمای عمومی متخصص بدون افشای اطلاعات خصوصی (ایمیل، موبایل و تاریخ تولد)."""
+    id: int
+    full_name: str
+    slug: str
+    headline: str | None = None
+    bio: str | None = None
+    avatar_url: str | None = None
+    province: str | None = None
+    city: str | None = None
+    education: str | None = None
+    experience_years: int | None = None
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 class UserRead(UserBase):
@@ -58,7 +153,7 @@ class UserRead(UserBase):
     model_config = ConfigDict(from_attributes=True)
 
 
-class UserDirectoryRead(UserRead):
+class UserDirectoryRead(UserPublicRead):
     available_slots_count: int = 0
     active_services_count: int = 0
     next_available_slot: datetime | None = None

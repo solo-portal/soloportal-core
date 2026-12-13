@@ -48,12 +48,25 @@ def test_duplicate_email_and_slug_rejected(client, two_users):
 def test_update_profile_and_duplicate_slug_guard(client, two_users):
     res = client.put(
         "/api/v1/users/me",
-        json={"headline": "معمار ارشد سیستم‌های توزیع‌شده", "bio": "بیوگرافی جدید"},
+        json={
+            "headline": "معمار ارشد سیستم‌های توزیع‌شده",
+            "bio": "بیوگرافی جدید",
+            "birth_date": "1375/06/15",
+            "province": "تهران",
+            "city": "تهران",
+            "education": "کارشناسی ارشد مهندسی نرم‌افزار",
+            "experience_years": 6,
+        },
         headers=two_users["host_headers"],
     )
     assert res.status_code == 200
     assert res.json()["headline"] == "معمار ارشد سیستم‌های توزیع‌شده"
     assert res.json()["bio"] == "بیوگرافی جدید"
+    assert res.json()["birth_date"] == "1375/06/15"
+    assert res.json()["province"] == "تهران"
+    assert res.json()["city"] == "تهران"
+    assert res.json()["education"] == "کارشناسی ارشد مهندسی نرم‌افزار"
+    assert res.json()["experience_years"] == 6
 
     dup = client.put(
         "/api/v1/users/me",
@@ -75,7 +88,15 @@ def test_search_users_directory(client, two_users):
     assert len(q_res.json()) >= 1
     host_item = q_res.json()[0]
     assert host_item["slug"] == two_users["host"]["slug"]
+    assert "email" not in host_item
+    assert "phone_number" not in host_item
+    assert "birth_date" not in host_item
     assert host_item["active_services_count"] == 0
+
+    pub = client.get(f"/api/v1/users/{two_users['host']['slug']}")
+    assert pub.status_code == 200
+    assert "email" not in pub.json()
+    assert "phone_number" not in pub.json()
     assert host_item["available_slots_count"] == 0
     assert host_item["next_available_slot"] is None
 

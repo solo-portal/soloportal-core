@@ -144,3 +144,77 @@ def test_bulk_recurring_slot_creation(client, two_users):
     assert data["created_count"] == 2
     assert data["skipped_overlap_count"] == 1
     assert len(data["slots"]) == 2
+
+
+def test_expired_slot_rejected_from_public_list_and_booking(client, two_users):
+    from app.db.session import SessionLocal
+    from app.models.time_slot import TimeSlot
+
+    slug = two_users["host"]["slug"]
+    host_h = two_users["host_headers"]
+    client_h = two_users["client_headers"]
+
+    srv = client.post(
+        f"/api/v1/users/{slug}/services",
+        json={"title": "جلسه تست انقضا", "duration_minutes": 30, "price": 150000},
+        headers=host_h,
+    ).json()
+    srv_id = srv["id"]
+
+    # ساخت اسلات با ساعت شروع گذشته باید رد شود -> 400
+    past_start = datetime.now(timezone.utc) - timedelta(hours=1)
+    past_res = client.post(
+        f"/api/v1/users/{slug}/slots",
+        json={
+            "service_id": srv_id,
+            "start_time": past_start.isoformat(),
+            "end_time": (past_start + timedelta(minutes=30)).isoformat(),
+        },
+        headers=host_h,
+    )
+    assert past_res.status_code == 400
+
+    # درج یک اسلات منقضی‌شده در دیتابیس برای تست فیلتر نمایش و قفل رزرو
+    db = SessionLocal()
+    try:
+        expired_slot = TimeSlot(
+            user_id=two_users["host"]["id"],
+            service_id=srv_id,
+            start_time=datetime.now(timezone.utc) - timedelta(minutes=15),
+            end_time=datetime.now(timezone.utc) + timedelta(minutes=15),
+            is_booked=False,
+        )
+        db.add(expired_slot)
+        db.commit()
+        db.refresh(expired_slot)
+        expired_slot_id = expired_slot.id
+    finally:
+        db.close()
+
+    # در لیست عمومی مراجعان و آمار کارت‌ها نباید نمایش داده شود
+    public_slots = client.get(f"/api/v1/users/{slug}/slots?service_id={srv_id}")
+    assert public_slots.status_code == 200
+    assert all(s["id"] != expired_slot_id for s in public_slots.json())
+
+    directory = client.get(f"/api/v1/users?q={slug}")
+    assert directory.status_code == 200
+    assert directory.json()[0]["available_slots_count"] == 0
+
+    # در لیست مدیریت میزبان (only_available=false) دیده می‌شود
+    host_slots = client.get(f"/api/v1/users/{slug}/slots?service_id={srv_id}&only_available=false")
+    assert host_slots.status_code == 200
+    assert any(s["id"] == expired_slot_id for s in host_slots.json())
+
+    # تلاش برای رزرو اسلات منقضی‌شده باید با 400 رد شود
+    book_expired = client.post(
+        "/api/v1/bookings",
+        json={
+            "slot_id": expired_slot_id,
+            "service_id": srv_id,
+            "client_name": two_users["client"]["full_name"],
+            "client_email": two_users["client"]["email"],
+            "client_phone": "09120001122",
+        },
+        headers=client_h,
+    )
+    assert book_expired.status_code == 400

@@ -8,13 +8,13 @@ from app.models.base import Base
 class Booking(Base):
     __tablename__ = "bookings"
     __table_args__ = (
-        # ایندکس یکتای شرطی: هر اسلات فقط یک رزرو فعال (CONFIRMED) می‌تواند داشته باشد،
+        # ایندکس یکتای شرطی: هر اسلات فقط یک رزرو فعال (غیر از CANCELLED) می‌تواند داشته باشد،
         # اما تاریخچه رزروهای لغوشده (CANCELLED) برای همان اسلات حفظ می‌شود.
         Index(
             "uq_bookings_active_slot",
             "slot_id",
             unique=True,
-            postgresql_where=text("status = 'CONFIRMED'"),
+            postgresql_where=text("status != 'CANCELLED'"),
         ),
     )
 

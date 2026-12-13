@@ -64,9 +64,19 @@ function LoginFormContent() {
       return;
     }
 
-    if (mode === "register" && (!fullName.trim() || !slug.trim())) {
-      setErrorMsg("لطفاً نام و نام خانوادگی و اسلاگ اختصاصی پورتال را وارد کنید.");
-      return;
+    if (mode === "register") {
+      if (fullName.trim().length < 2) {
+        setErrorMsg("نام و نام خانوادگی باید حداقل ۲ کاراکتر باشد.");
+        return;
+      }
+      if (slug.trim().length < 2) {
+        setErrorMsg("اسلاگ اختصاصی پورتال باید حداقل ۲ کاراکتر (حروف انگلیسی، عدد یا خط تیره) باشد.");
+        return;
+      }
+      if (password.length < 6) {
+        setErrorMsg("رمز عبور باید حداقل ۶ کاراکتر باشد.");
+        return;
+      }
     }
 
     setIsLoading(true);
@@ -108,9 +118,9 @@ function LoginFormContent() {
         })
       );
 
-      // ۴. هدایت به مسیر redirect (در صورت وجود) یا داشبورد
+      // ۴. هدایت امن به مسیر redirect (در صورت وجود) یا داشبورد
       const redirectPath = searchParams.get("redirect");
-      if (redirectPath && redirectPath.startsWith("/")) {
+      if (redirectPath && redirectPath.startsWith("/") && !redirectPath.startsWith("//")) {
         router.push(redirectPath);
       } else {
         router.push("/dashboard");
@@ -156,8 +166,8 @@ function LoginFormContent() {
             : "w-full border-b backdrop-blur-md sticky top-0 z-50 border-white/60 bg-white/80"
         }
       >
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
-          <a href="/" className="flex items-center gap-3">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3">
+          <a href="/" className="flex items-center gap-2.5 sm:gap-3 shrink-0">
             <div
               className={
                 isDark
@@ -204,8 +214,8 @@ function LoginFormContent() {
               href="/"
               className={
                 isDark
-                  ? "text-xs sm:text-sm font-medium px-4 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-[#E2F4F0] transition"
-                  : "text-xs sm:text-sm font-medium px-4 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#04222B] transition"
+                  ? "text-xs sm:text-sm font-medium px-3.5 sm:px-4 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-[#E2F4F0] whitespace-nowrap transition"
+                  : "text-xs sm:text-sm font-medium px-3.5 sm:px-4 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#04222B] whitespace-nowrap transition"
               }
             >
               بازگشت به صفحه اصلی
@@ -288,7 +298,7 @@ function LoginFormContent() {
                   type="text"
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  placeholder="مثلاً: شقایق خوبکار"
+                  placeholder="مثلاً: علی رضایی"
                   className={
                     isDark
                       ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4]"
@@ -335,8 +345,8 @@ function LoginFormContent() {
                   <input
                     type="text"
                     value={slug}
-                    onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
-                    placeholder="shaghayegh"
+                    onChange={(e) => setSlug(e.target.value.replace(/[^a-zA-Z0-9-]/g, ""))}
+                    placeholder="ali-rezaei"
                     className={
                       isDark
                         ? "w-full px-3 py-2.5 bg-transparent text-sm text-white placeholder:text-white/35 focus:outline-none"
@@ -366,7 +376,13 @@ function LoginFormContent() {
             </div>
 
             {errorMsg && (
-              <p className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 px-3 py-2 rounded-xl">
+              <p
+                className={
+                  isDark
+                    ? "text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 px-3 py-2 rounded-xl"
+                    : "text-xs text-rose-700 bg-rose-500/10 border border-rose-500/25 px-3 py-2 rounded-xl"
+                }
+              >
                 {errorMsg}
               </p>
             )}
