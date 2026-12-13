@@ -96,6 +96,16 @@ export default function SpecialistsSearchPage() {
 
   useEffect(() => {
     if (!isMounted) return;
+    const handlePopState = () => {
+      const nextQ = new URLSearchParams(window.location.search).get("q") || "";
+      setQuery(nextQ);
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [isMounted]);
+
+  useEffect(() => {
+    if (!isMounted) return;
     const trimmed = query.trim();
     const targetUrl = trimmed ? `/book?q=${encodeURIComponent(trimmed)}` : "/book";
     if (window.location.pathname + window.location.search !== targetUrl) {
@@ -152,7 +162,7 @@ export default function SpecialistsSearchPage() {
   }, [query]);
 
   if (!isMounted) {
-    return <div className="min-h-screen bg-[#04222B]" />;
+    return <div className="min-h-screen bg-transparent" />;
   }
 
   // حذف خودِ کاربر لاگین‌شده از لیست متخصصان قابل رزرو
@@ -177,8 +187,8 @@ export default function SpecialistsSearchPage() {
       dir="rtl"
       className={
         isDark
-          ? "min-h-screen bg-gradient-to-br from-[#04222B] via-[#0A3D4A] to-[#10606F] text-[#E2F4F0] font-sans relative overflow-x-hidden flex flex-col justify-between"
-          : "min-h-screen bg-gradient-to-br from-[#E2F4F0] via-[#F2F8F6] to-[#98D8D0]/30 text-[#04222B] font-sans relative overflow-x-hidden flex flex-col justify-between"
+          ? "min-h-screen bg-gradient-to-br from-[#04222B] via-[#0A3D4A] to-[#10606F] text-[#E2F4F0] font-sans relative overflow-x-clip flex flex-col justify-between dark-color-scheme"
+          : "min-h-screen bg-gradient-to-br from-[#E2F4F0] via-[#F2F8F6] to-[#98D8D0]/30 text-[#04222B] font-sans relative overflow-x-clip flex flex-col justify-between light-color-scheme"
       }
     >
       {/* افکت نوری پس‌زمینه */}
@@ -198,7 +208,7 @@ export default function SpecialistsSearchPage() {
             : "w-full border-b backdrop-blur-md sticky top-0 z-40 border-white/60 bg-white/85"
         }
       >
-        <div className="max-w-7xl mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3">
           <Link href="/" className="flex items-center gap-3">
             <div
               className={
@@ -300,7 +310,7 @@ export default function SpecialistsSearchPage() {
       </header>
 
       {/* بخش جستجو و کارت‌ها */}
-      <main className="max-w-7xl w-full mx-auto px-6 py-12 relative z-10 flex-1">
+      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-10 sm:py-12 relative z-10 flex-1">
         <div className="max-w-2xl mx-auto text-center space-y-4">
           <span
             className={
@@ -331,11 +341,11 @@ export default function SpecialistsSearchPage() {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="جستجو بر اساس نام، عنوان تخصصی یا اسلاگ..."
+              placeholder="جستجو بر اساس نام، عنوان تخصصی، خدمت یا اسلاگ..."
               className={
                 isDark
-                  ? "w-full rounded-2xl border border-white/15 bg-[#04222B]/80 backdrop-blur-xl px-5 py-4 pr-12 text-sm text-white placeholder:text-white/40 shadow-xl outline-none transition focus:border-[#4FB8B4]"
-                  : "w-full rounded-2xl border border-[#98D8D0]/70 bg-white/95 backdrop-blur-xl px-5 py-4 pr-12 text-sm text-[#04222B] placeholder:text-[#04222B]/40 shadow-lg outline-none transition focus:border-[#1D8B94]"
+                  ? "w-full rounded-2xl border border-white/15 bg-[#04222B]/80 backdrop-blur-xl pl-20 pr-12 py-3.5 sm:py-4 text-base sm:text-sm text-white placeholder:text-white/40 shadow-xl outline-none transition focus:border-[#4FB8B4]"
+                  : "w-full rounded-2xl border border-[#98D8D0]/70 bg-white/95 backdrop-blur-xl pl-20 pr-12 py-3.5 sm:py-4 text-base sm:text-sm text-[#04222B] placeholder:text-[#04222B]/40 shadow-lg outline-none transition focus:border-[#1D8B94]"
               }
             />
             <svg
@@ -446,13 +456,13 @@ export default function SpecialistsSearchPage() {
                     href={`/book/${specialist.slug}`}
                     className={
                       isDark
-                        ? "group flex flex-col justify-between rounded-3xl border border-white/15 bg-[#04222B]/75 backdrop-blur-xl p-6 shadow-xl transition hover:-translate-y-1 hover:border-[#4FB8B4]/60"
-                        : "group flex flex-col justify-between rounded-3xl border border-white bg-white/90 backdrop-blur-xl p-6 shadow-md transition hover:-translate-y-1 hover:border-[#1D8B94]/50 hover:shadow-xl"
+                        ? "group flex flex-col justify-between rounded-3xl border border-white/15 bg-[#04222B]/75 backdrop-blur-xl p-4 sm:p-6 shadow-xl transition hover:-translate-y-1 hover:border-[#4FB8B4]/60 min-w-0"
+                        : "group flex flex-col justify-between rounded-3xl border border-white bg-white/90 backdrop-blur-xl p-4 sm:p-6 shadow-md transition hover:-translate-y-1 hover:border-[#1D8B94]/50 hover:shadow-xl min-w-0"
                     }
                   >
                     <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
                           {specialist.avatar_url ? (
                             <img
                               src={specialist.avatar_url}
@@ -656,7 +666,7 @@ export default function SpecialistsSearchPage() {
       </main>
 
       <footer className="py-5 text-center text-xs opacity-70 relative z-10">
-        ©️۱۴۰۵ سولوپورتال (SoloPortal)
+        © ۱۴۰۵ سولوپورتال (SoloPortal)
       </footer>
     </div>
   );

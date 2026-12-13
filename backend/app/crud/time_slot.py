@@ -73,8 +73,8 @@ def create_bulk_time_slots(
     user_id: int,
     duration_minutes: int,
     bulk_in: TimeSlotBulkCreate,
-) -> tuple[list[TimeSlot], int]:
-    """تولید دسته‌ای بازه‌های زمانی بر اساس بازه تاریخ و روزهای هفته؛ بازه‌های تداخلی رد می‌شوند."""
+) -> tuple[list[TimeSlot], int, int]:
+    """تولید دسته‌ای بازه‌های زمانی بر اساس بازه تاریخ و روزهای هفته؛ بازه‌های تداخلی و گذشته رد می‌شوند."""
     tz = timezone(timedelta(minutes=bulk_in.timezone_offset_minutes))
     weekday_set = set(bulk_in.weekdays)
     step = timedelta(minutes=duration_minutes + bulk_in.break_minutes)
@@ -82,6 +82,7 @@ def create_bulk_time_slots(
 
     created_slots: list[TimeSlot] = []
     skipped_overlap_count = 0
+    skipped_past_count = 0
     now_utc = datetime.now(timezone.utc)
 
     # پیش‌بارگذاری یک‌باره اسلات‌های موجود در بازه تاریخ برای حذف کوئری‌های N+1
@@ -108,7 +109,9 @@ def create_bulk_time_slots(
                 utc_start = cursor_local.astimezone(timezone.utc)
                 utc_end = (cursor_local + duration_delta).astimezone(timezone.utc)
                 overlaps = any(s_start < utc_end and s_end > utc_start for s_start, s_end in existing_intervals)
-                if utc_start <= now_utc or overlaps:
+                if utc_start <= now_utc:
+                    skipped_past_count += 1
+                elif overlaps:
                     skipped_overlap_count += 1
                 else:
                     slot = TimeSlot(
@@ -136,4 +139,4 @@ def create_bulk_time_slots(
             ).all()
         )
 
-    return created_slots, skipped_overlap_count
+    return created_slots, skipped_overlap_count, skipped_past_count

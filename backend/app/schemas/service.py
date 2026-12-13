@@ -17,7 +17,7 @@ class ServiceBase(BaseModel):
     title: str = Field(..., min_length=2, max_length=150)
     description: str | None = None
     duration_minutes: int = Field(default=30, gt=0, le=480)
-    price: int = Field(default=0, ge=0)
+    price: int = Field(default=0, ge=0, le=2_000_000_000)
     meeting_link: str | None = Field(default=None, max_length=500)
     is_active: bool = True
 
@@ -40,7 +40,7 @@ class ServiceUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=2, max_length=150)
     description: str | None = None
     duration_minutes: int | None = Field(default=None, gt=0, le=480)
-    price: int | None = Field(default=None, ge=0)
+    price: int | None = Field(default=None, ge=0, le=2_000_000_000)
     meeting_link: str | None = Field(default=None, max_length=500)
     is_active: bool | None = None
 

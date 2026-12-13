@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.security import get_password_hash
@@ -18,7 +18,7 @@ def get_user_by_slug(db: Session, slug: str) -> User | None:
 
 
 def search_users(db: Session, query: str | None = None, limit: int = 50) -> list[User]:
-    """جستجوی فریلنسرها و کاربران فعال بر اساس نام، اسلاگ یا عنوان تخصصی."""
+    """جستجوی فریلنسرها و کاربران فعال بر اساس نام، اسلاگ، عنوان تخصصی یا عنوان خدمات فعال."""
     stmt = select(User).where(User.is_active == True)
     if query and query.strip():
         pattern = f"%{query.strip()}%"
@@ -27,6 +27,9 @@ def search_users(db: Session, query: str | None = None, limit: int = 50) -> list
                 User.full_name.ilike(pattern),
                 User.slug.ilike(pattern),
                 User.headline.ilike(pattern),
+                User.services.any(
+                    and_(Service.is_active == True, Service.title.ilike(pattern))
+                ),
             )
         )
     stmt = stmt.order_by(User.id.desc()).limit(limit)

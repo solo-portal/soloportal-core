@@ -48,14 +48,24 @@ def test_booking_auth_conflict_and_soft_cancel_history(client, two_users):
     unauth = client.post("/api/v1/bookings", json=payload)
     assert unauth.status_code in (401, 403)
 
+    # ۱.5 شماره موبایل نامعتبر رد می‌شود -> 422 و ارقام فارسی نرمالایز می‌شوند
+    bad_phone = client.post(
+        "/api/v1/bookings",
+        json={**payload, "client_phone": "12345"},
+        headers=client_h,
+    )
+    assert bad_phone.status_code == 422
+
     # ۲. خود فریلنسر نمی‌تواند اسلات خودش را رزرو کند
     self_book = client.post("/api/v1/bookings", json=payload, headers=host_h)
     assert self_book.status_code == 400
 
-    # ۳. رزرو موفق توسط مراجع احراز هویت شده
-    b1 = client.post("/api/v1/bookings", json=payload, headers=client_h)
+    # ۳. رزرو موفق توسط مراجع احراز هویت شده (با تبدیل خودکار ارقام فارسی شماره موبایل)
+    persian_payload = {**payload, "client_phone": "۰۹۱۲۳۴۵۶۷۸۹"}
+    b1 = client.post("/api/v1/bookings", json=persian_payload, headers=client_h)
     assert b1.status_code == 201
     b1_id = b1.json()["id"]
+    assert b1.json()["client_phone"] == "09123456789"
     assert b1.json()["status"] == "CONFIRMED"
     assert b1.json()["payment_status"] == "PENDING"
     # تا قبل از پرداخت، لینک جلسه محرمانه می‌ماند

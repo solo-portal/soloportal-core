@@ -249,7 +249,7 @@ def create_bulk_slots_for_user(
             detail="Cannot create time slots for an inactive service.",
         )
 
-    created_slots, skipped = create_bulk_time_slots(
+    created_slots, skipped_overlap, skipped_past = create_bulk_time_slots(
         db,
         user_id=user.id,
         duration_minutes=service.duration_minutes,
@@ -257,7 +257,8 @@ def create_bulk_slots_for_user(
     )
     return {
         "created_count": len(created_slots),
-        "skipped_overlap_count": skipped,
+        "skipped_overlap_count": skipped_overlap,
+        "skipped_past_count": skipped_past,
         "slots": created_slots,
     }
 

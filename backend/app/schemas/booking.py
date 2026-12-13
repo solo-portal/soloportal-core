@@ -3,6 +3,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from app.schemas.service import _validate_meeting_link
 from app.schemas.time_slot import TimeSlotRead
+from app.schemas.user import _validate_phone_value
 
 
 class BookingCreate(BaseModel):
@@ -17,6 +18,14 @@ class BookingCreate(BaseModel):
     @classmethod
     def strip_text(cls, v: object) -> object:
         return v.strip() if isinstance(v, str) else v
+
+    @field_validator("client_phone")
+    @classmethod
+    def validate_client_phone(cls, v: str) -> str:
+        normalized = _validate_phone_value(v)
+        if not normalized:
+            raise ValueError("شماره موبایل باید معتبر و ۱۱ رقمی باشد (مثلاً 09123456789).")
+        return normalized
 
 
 class ClientAccountSummary(BaseModel):

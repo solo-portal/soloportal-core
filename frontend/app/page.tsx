@@ -146,6 +146,8 @@ export default function HomePage() {
   const [customTimesList, setCustomTimesList] = useState<string[]>([]);
   const [bookingSuccess, setBookingSuccess] = useState<boolean>(false);
 
+  const avatarObjectUrlRef = useRef<string | null>(null);
+
   const toggleTheme = () => {
     const newTheme = !isDark;
     setIsDark(newTheme);
@@ -164,13 +166,30 @@ export default function HomePage() {
 
   const toPersianDigits = (str: string) =>
     str.replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
+  const toEnglishDigits = (str: string) =>
+    str
+      .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+      .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+
+  useEffect(() => {
+    return () => {
+      if (avatarObjectUrlRef.current) {
+        URL.revokeObjectURL(avatarObjectUrlRef.current);
+      }
+    };
+  }, []);
 
   const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      if (avatarObjectUrlRef.current) {
+        URL.revokeObjectURL(avatarObjectUrlRef.current);
+      }
       const url = URL.createObjectURL(file);
+      avatarObjectUrlRef.current = url;
       setAvatarUrl(url);
     }
+    e.target.value = "";
   };
 
   const handleSelectService = (service: ServiceItem) => {
@@ -190,7 +209,7 @@ export default function HomePage() {
   };
 
   if (!isMounted) {
-    return <div className="min-h-screen bg-[#04222B]" />;
+    return <div className="min-h-screen bg-transparent" />;
   }
 
   return (
@@ -198,8 +217,8 @@ export default function HomePage() {
       dir="rtl"
       className={
         isDark
-          ? "min-h-screen bg-gradient-to-br from-[#04222B] via-[#0A3D4A] to-[#10606F] text-[#E2F4F0] font-sans relative overflow-x-hidden"
-          : "min-h-screen bg-gradient-to-br from-[#E2F4F0] via-[#F2F8F6] to-[#98D8D0]/30 text-[#04222B] font-sans relative overflow-x-hidden"
+          ? "min-h-screen bg-gradient-to-br from-[#04222B] via-[#0A3D4A] to-[#10606F] text-[#E2F4F0] font-sans relative overflow-x-clip dark-color-scheme"
+          : "min-h-screen bg-gradient-to-br from-[#E2F4F0] via-[#F2F8F6] to-[#98D8D0]/30 text-[#04222B] font-sans relative overflow-x-clip light-color-scheme"
       }
     >
       {/* هاله‌های نوری و شبکه نقطه‌ای ظریف پس‌زمینه */}
@@ -289,7 +308,7 @@ export default function HomePage() {
                 </a>
                 <a
                   href="/dashboard"
-                  className="text-xs sm:text-sm font-bold px-4 py-2.5 rounded-2xl bg-[#1D8B94] hover:bg-[#4FB8B4] text-white shadow-md whitespace-nowrap transition"
+                  className="text-xs sm:text-sm font-bold px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-2xl bg-[#1D8B94] hover:bg-[#4FB8B4] text-white shadow-md whitespace-nowrap max-w-[155px] sm:max-w-[220px] truncate transition"
                 >
                   پنل {authUser.fullName}
                 </a>
@@ -394,8 +413,8 @@ export default function HomePage() {
                 placeholder="جستجوی نام مشاور، تخصص یا عنوان جلسه (مثلاً: مشاوره محصول)..."
                 className={
                   isDark
-                    ? "w-full bg-transparent text-sm text-white placeholder:text-[#E2F4F0]/50 focus:outline-none"
-                    : "w-full bg-transparent text-sm text-[#04222B] placeholder:text-[#0A3D4A]/50 focus:outline-none"
+                    ? "w-full bg-transparent text-base sm:text-sm text-white placeholder:text-[#E2F4F0]/50 focus:outline-none"
+                    : "w-full bg-transparent text-base sm:text-sm text-[#04222B] placeholder:text-[#0A3D4A]/50 focus:outline-none"
                 }
               />
             </div>
@@ -435,7 +454,7 @@ export default function HomePage() {
         </div>
 
         {/* نوار آمار و اعتماد سریع */}
-        <div className="grid grid-cols-3 gap-3 max-w-2xl mx-auto pt-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 max-w-2xl mx-auto pt-4">
           {[
             { value: "۱۰۰٪ شمسی", label: "تقویم جلالی یکپارچه" },
             { value: "ضد تداخل", label: "کنترل هم‌زمانی رزرو" },
@@ -462,8 +481,8 @@ export default function HomePage() {
 
       {/* بخش متخصصان فعال پلتفرم */}
       {(loadingSpecialists || visibleFeaturedUsers.length > 0) && (
-        <section className="max-w-5xl mx-auto px-6 pb-14 relative z-10">
-          <div className="flex items-center justify-between mb-5">
+        <section className="max-w-5xl mx-auto px-4 sm:px-6 pb-14 relative z-10">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
             <div>
               <h2 className={isDark ? "text-lg sm:text-xl font-extrabold text-white" : "text-lg sm:text-xl font-extrabold text-[#04222B]"}>
                 متخصصان آماده پذیرش نوبت
@@ -476,8 +495,8 @@ export default function HomePage() {
               href="/book"
               className={
                 isDark
-                  ? "text-xs font-bold px-4 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/15 text-[#98D8D0] transition"
-                  : "text-xs font-bold px-4 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#1D8B94] transition"
+                  ? "shrink-0 whitespace-nowrap text-xs font-bold px-4 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/15 text-[#98D8D0] transition"
+                  : "shrink-0 whitespace-nowrap text-xs font-bold px-4 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#1D8B94] transition"
               }
             >
               مشاهده همه ←
@@ -547,7 +566,13 @@ export default function HomePage() {
                     <span dir="ltr" className={isDark ? "text-[#E2F4F0]/60 truncate" : "text-[#0A3D4A]/65 truncate"}>
                       /book/{user.slug}
                     </span>
-                    <span className="font-bold text-[#1D8B94] group-hover:translate-x-[-2px] transition-transform">
+                    <span
+                      className={
+                        isDark
+                          ? "font-bold text-[#4FB8B4] group-hover:translate-x-[-2px] transition-transform"
+                          : "font-bold text-[#1D8B94] group-hover:translate-x-[-2px] transition-transform"
+                      }
+                    >
                       رزرو نوبت ←
                     </span>
                   </div>
@@ -559,7 +584,7 @@ export default function HomePage() {
       )}
 
       {/* کارت پیش‌نمایش رزرو زنده (نمای پنجره محصول) */}
-      <section id="demo-preview" className="max-w-5xl mx-auto px-6 pb-20 relative z-10">
+      <section id="demo-preview" className="max-w-5xl mx-auto px-4 sm:px-6 pb-20 relative z-10">
         <div
           className={
             isDark
@@ -585,8 +610,8 @@ export default function HomePage() {
               dir="ltr"
               className={
                 isDark
-                  ? "text-[11px] font-mono px-4 py-1 rounded-lg bg-white/5 border border-white/10 text-[#98D8D0]/90"
-                  : "text-[11px] font-mono px-4 py-1 rounded-lg bg-white border border-[#98D8D0]/50 text-[#1D8B94]"
+                  ? "text-[11px] font-mono px-3 sm:px-4 py-1 rounded-lg bg-white/5 border border-white/10 text-[#98D8D0]/90 truncate max-w-full"
+                  : "text-[11px] font-mono px-3 sm:px-4 py-1 rounded-lg bg-white border border-[#98D8D0]/50 text-[#1D8B94] truncate max-w-full"
               }
             >
               soloportal.ir/book/your-name
@@ -669,7 +694,7 @@ export default function HomePage() {
                       }
                     >
                       <div className="space-y-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span
                             className={
                               isDark
@@ -810,17 +835,20 @@ export default function HomePage() {
                           </button>
                         ))}
                         <input
-                          type="number"
-                          min="5"
-                          max="300"
+                          type="text"
+                          inputMode="numeric"
                           placeholder="دلخواه..."
                           onChange={(e) => {
-                            if (e.target.value) setDuration(toPersianDigits(e.target.value));
+                            const digits = toEnglishDigits(e.target.value).replace(/[^\d]/g, "");
+                            if (digits) {
+                              const clamped = Math.min(300, Math.max(5, Number(digits)));
+                              setDuration(toPersianDigits(String(clamped)));
+                            }
                           }}
                           className={
                             isDark
-                              ? "w-20 px-2 py-1 rounded-lg border bg-[#04222B] border-white/20 text-white placeholder:text-white/40 focus:outline-none"
-                              : "w-20 px-2 py-1 rounded-lg border bg-white border-[#98D8D0] text-[#04222B] placeholder:text-[#04222B]/40 focus:outline-none"
+                              ? "w-20 px-2 py-1 rounded-lg border bg-[#04222B] border-white/20 text-base sm:text-xs text-white placeholder:text-white/40 focus:outline-none"
+                              : "w-20 px-2 py-1 rounded-lg border bg-white border-[#98D8D0] text-base sm:text-xs text-[#04222B] placeholder:text-[#04222B]/40 focus:outline-none"
                           }
                         />
                       </div>
@@ -1108,10 +1136,10 @@ export default function HomePage() {
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <a
-              href="/login?mode=register"
+              href={authUser ? "/dashboard" : "/login?mode=register"}
               className="px-6 py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] text-white shadow-lg transition"
             >
-              ساخت رایگان پورتال ←
+              {authUser ? "ورود به داشبورد من ←" : "ساخت رایگان پورتال ←"}
             </a>
             <a
               href="/book"

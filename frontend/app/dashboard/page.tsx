@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useLayoutEffect, useEffect, useCallback } from "react";
+import { useState, useLayoutEffect, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import DatePicker, { DateObject } from "react-multi-date-picker";
 import persian from "react-date-object/calendars/persian";
@@ -166,6 +166,8 @@ interface NotificationItem {
 
 export default function FreelancerDashboardPage() {
   const router = useRouter();
+  const headerRef = useRef<HTMLElement>(null);
+  const navRef = useRef<HTMLElement>(null);
   const [isDark, setIsDark] = useState<boolean>(true);
   const [isMounted, setIsMounted] = useState<boolean>(false);
 
@@ -175,8 +177,11 @@ export default function FreelancerDashboardPage() {
   const [userHeadline, setUserHeadline] = useState<string>("");
   const [userBio, setUserBio] = useState<string>("");
   const [userPhone, setUserPhone] = useState<string>("");
+  const [savedAvatarUrl, setSavedAvatarUrl] = useState<string>("");
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
   const [apiError, setApiError] = useState<string>("");
+  const [modalError, setModalError] = useState<string>("");
+  const [meetingLinkMessage, setMeetingLinkMessage] = useState<string>("");
 
   // وضعیت‌های فرم ویرایش پروفایل (تسک ۴)
   const [profileFullName, setProfileFullName] = useState<string>("");
@@ -187,6 +192,7 @@ export default function FreelancerDashboardPage() {
   const [profileEmail, setProfileEmail] = useState<string>("");
   const [profileAvatarUrl, setProfileAvatarUrl] = useState<string>("");
   const [profileBirthDate, setProfileBirthDate] = useState<string>("");
+  const [profileBirthDateObj, setProfileBirthDateObj] = useState<DateObject | null>(null);
   const [profileProvince, setProfileProvince] = useState<string>("");
   const [profileCity, setProfileCity] = useState<string>("");
   const [profileEducation, setProfileEducation] = useState<string>("");
@@ -234,6 +240,12 @@ export default function FreelancerDashboardPage() {
     | null
   >(null);
   const [isDeletingItem, setIsDeletingItem] = useState<boolean>(false);
+  const [historyToDelete, setHistoryToDelete] = useState<{
+    booking: BookingItem;
+    mode: "host" | "client";
+  } | null>(null);
+  const [isDeletingHistory, setIsDeletingHistory] = useState<boolean>(false);
+  const [busyBookingId, setBusyBookingId] = useState<number | null>(null);
 
   // وضعیت‌های مدیریت خدمات
   const [services, setServices] = useState<DashboardService[]>([]);
@@ -252,6 +264,7 @@ export default function FreelancerDashboardPage() {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadNotifs, setUnreadNotifs] = useState<number>(0);
   const [showNotifications, setShowNotifications] = useState<boolean>(false);
+  const [notifTop, setNotifTop] = useState<number>(80);
 
   // وضعیت‌های مدیریت اسلات‌ها (متصل به سرویس + تقویم شمسی)
   const [selectedSlotServiceId, setSelectedSlotServiceId] = useState<number | "">("");
@@ -259,6 +272,7 @@ export default function FreelancerDashboardPage() {
   const [persianSlotDate, setPersianSlotDate] = useState<DateObject | null>(null);
   const [slotStartTime, setSlotStartTime] = useState<string>("10:00");
   const [slotEndTime, setSlotEndTime] = useState<string>("11:00");
+  const [slotEndNextDay, setSlotEndNextDay] = useState<boolean>(false);
   const [slots, setSlots] = useState<TimeSlotItem[]>([]);
   const [selectedScheduleDayKey, setSelectedScheduleDayKey] = useState<string>("");
   const [isLoadingSlots, setIsLoadingSlots] = useState<boolean>(false);
@@ -318,7 +332,25 @@ export default function FreelancerDashboardPage() {
       setUserPhone(me.phone_number || "");
       setProfileEmail(me.email || "");
       setProfileAvatarUrl(me.avatar_url || "");
-      setProfileBirthDate(me.birth_date || "");
+      setSavedAvatarUrl(me.avatar_url || "");
+      const loadedBirthDate = me.birth_date || "";
+      setProfileBirthDate(loadedBirthDate);
+      if (loadedBirthDate) {
+        try {
+          setProfileBirthDateObj(
+            new DateObject({
+              date: loadedBirthDate,
+              format: "YYYY/MM/DD",
+              calendar: persian,
+              locale: persian_fa,
+            })
+          );
+        } catch {
+          setProfileBirthDateObj(null);
+        }
+      } else {
+        setProfileBirthDateObj(null);
+      }
       setProfileProvince(me.province || "");
       setProfileCity(me.city || "");
       setProfileEducation(me.education || "");
@@ -466,6 +498,7 @@ export default function FreelancerDashboardPage() {
     if (isNaN(hours) || isNaN(minutes)) return;
 
     const totalMinutes = hours * 60 + minutes + (srv.duration_minutes || 60);
+    setSlotEndNextDay(totalMinutes >= 24 * 60);
     const endH = Math.floor((totalMinutes % (24 * 60)) / 60)
       .toString()
       .padStart(2, "0");
@@ -502,8 +535,56 @@ export default function FreelancerDashboardPage() {
 
   const selectTab = (tab: DashboardTab) => {
     setShowNotifications(false);
+    setApiError("");
     setActiveTab(tab);
+    if (typeof window !== "undefined") {
+      const targetUrl = tab === "overview" ? "/dashboard" : `/dashboard?tab=${tab}`;
+      if (window.location.pathname + window.location.search !== targetUrl) {
+        window.history.replaceState({}, "", targetUrl);
+      }
+    }
   };
+
+  useEffect(() => {
+    if (!isMounted) return;
+    const handlePopState = () => {
+      const tabParam = new URLSearchParams(window.location.search).get("tab");
+      if (
+        tabParam === "overview" ||
+        tabParam === "bookings" ||
+        tabParam === "my-bookings" ||
+        tabParam === "customers" ||
+        tabParam === "services" ||
+        tabParam === "schedule" ||
+        tabParam === "profile"
+      ) {
+        setActiveTab(tabParam);
+      } else {
+        setActiveTab("overview");
+      }
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [isMounted]);
+
+  useEffect(() => {
+    if (!isMounted || !navRef.current) return;
+    const activeBtn = navRef.current.querySelector<HTMLElement>(`[data-tab="${activeTab}"]`);
+    if (activeBtn && typeof activeBtn.scrollIntoView === "function") {
+      activeBtn.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+    }
+  }, [isMounted, activeTab]);
+
+  useEffect(() => {
+    if (!showNotifications) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowNotifications(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [showNotifications]);
 
   const handleLogout = () => {
     localStorage.removeItem("soloportal_token");
@@ -518,6 +599,9 @@ export default function FreelancerDashboardPage() {
   };
 
   const refreshNotifications = useCallback(async () => {
+    if (typeof window !== "undefined" && !localStorage.getItem("soloportal_token")) {
+      return;
+    }
     try {
       const notifsRes = await apiRequest<{ items: NotificationItem[]; unread_count: number }>(
         "/notifications",
@@ -530,7 +614,11 @@ export default function FreelancerDashboardPage() {
       if (err instanceof ApiError && err.status === 401) {
         localStorage.removeItem("soloportal_token");
         localStorage.removeItem("soloportal_demo_user");
-        router.replace("/login?mode=login&redirect=%2Fdashboard");
+        const redirectTarget =
+          typeof window !== "undefined"
+            ? `${window.location.pathname}${window.location.search}`
+            : "/dashboard";
+        router.replace(`/login?mode=login&redirect=${encodeURIComponent(redirectTarget)}`);
       }
     }
   }, [router]);
@@ -581,15 +669,38 @@ export default function FreelancerDashboardPage() {
     }
   };
 
-  const handleCopyPortalLink = () => {
-    if (!userSlug) return;
-    if (typeof window !== "undefined") {
-      const link = `${window.location.origin}/book/${userSlug}`;
-      if (navigator.clipboard) {
-        navigator.clipboard.writeText(link);
+  const handleCopyPortalLink = async () => {
+    if (!userSlug || typeof window === "undefined") return;
+    const link = `${window.location.origin}/book/${userSlug}`;
+    let copied = false;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(link);
+        copied = true;
+      } catch {
+        copied = false;
       }
+    }
+    if (!copied) {
+      try {
+        const textarea = document.createElement("textarea");
+        textarea.value = link;
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        copied = document.execCommand("copy");
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
       setCopiedLink(true);
       setTimeout(() => setCopiedLink(false), 2500);
+    } else {
+      setApiError(`کپی خودکار در مرورگر فعال نیست؛ لینک شما: ${link}`);
     }
   };
 
@@ -607,8 +718,13 @@ export default function FreelancerDashboardPage() {
   // ذخیره تغییرات پروفایل (تسک ۴: PUT /api/v1/users/me)
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!profileFullName.trim()) {
-      setProfileError("لطفاً نام و نام خانوادگی خود را وارد کنید.");
+    if (profileFullName.trim().length < 2) {
+      setProfileError("نام و نام خانوادگی باید حداقل ۲ کاراکتر باشد.");
+      return;
+    }
+    const trimmedSlug = profileSlug.trim().toLowerCase();
+    if (trimmedSlug.length < 2) {
+      setProfileError("شناسه اختصاصی پورتال (اسلاگ) باید حداقل ۲ کاراکتر باشد.");
       return;
     }
 
@@ -661,11 +777,13 @@ export default function FreelancerDashboardPage() {
       );
 
       setUserName(updated.full_name || profileFullName.trim());
-      setUserSlug(updated.slug || profileSlug.trim());
+      setUserSlug(updated.slug || trimmedSlug);
       setUserHeadline(updated.headline ?? profileHeadline.trim());
       setUserBio(updated.bio ?? profileBio.trim());
       setUserPhone(updated.phone_number ?? "");
-      setProfileSlug(updated.slug || profileSlug.trim());
+      setSavedAvatarUrl(updated.avatar_url ?? "");
+      setProfileAvatarUrl(updated.avatar_url ?? "");
+      setProfileSlug(updated.slug || trimmedSlug);
       setProfilePhone(updated.phone_number ?? "");
       setProfileBirthDate(updated.birth_date ?? "");
       setProfileProvince(updated.province ?? "");
@@ -677,14 +795,19 @@ export default function FreelancerDashboardPage() {
           : ""
       );
 
-      const existingRaw = localStorage.getItem("soloportal_demo_user");
-      const existing = existingRaw ? JSON.parse(existingRaw) : {};
+      let existing: Record<string, unknown> = {};
+      try {
+        const existingRaw = localStorage.getItem("soloportal_demo_user");
+        existing = existingRaw ? JSON.parse(existingRaw) : {};
+      } catch {
+        existing = {};
+      }
       localStorage.setItem(
         "soloportal_demo_user",
         JSON.stringify({
           ...existing,
           fullName: updated.full_name || profileFullName.trim(),
-          slug: updated.slug || profileSlug.trim(),
+          slug: updated.slug || trimmedSlug,
           headline: updated.headline ?? profileHeadline.trim(),
           bio: updated.bio ?? profileBio.trim(),
           phoneNumber: updated.phone_number ?? profilePhone.trim(),
@@ -701,7 +824,17 @@ export default function FreelancerDashboardPage() {
 
   const handleAvatarFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setProfileError("لطفاً فقط فایل تصویری معتبر (PNG/JPG/WebP) انتخاب کنید.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setProfileError("حجم فایل تصویر نباید بیشتر از ۵ مگابایت باشد.");
+      return;
+    }
+    setProfileError("");
     const reader = new FileReader();
     reader.onload = () => {
       const img = new Image();
@@ -763,6 +896,7 @@ export default function FreelancerDashboardPage() {
   const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bookingToReview) return;
+    setModalError("");
     setIsSubmittingReview(true);
     try {
       await apiRequest(
@@ -785,48 +919,42 @@ export default function FreelancerDashboardPage() {
       setReviewRating(5);
       setReviewComment("");
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "خطا در ثبت امتیاز و نظر");
+      setModalError(err instanceof Error ? err.message : "خطا در ثبت امتیاز و نظر");
     } finally {
       setIsSubmittingReview(false);
     }
   };
 
   const handleCancelBooking = async (bookingId: number) => {
-    try {
-      const res = await apiRequest<{ status?: string }>(
-        `/bookings/${bookingId}`,
-        { method: "DELETE" },
-        true
-      );
-      const nextStatus = (res.status || "cancel_pending_client").toLowerCase();
-      setBookings((prev) =>
-        prev.map((item) => (item.id === bookingId ? { ...item, status: nextStatus } : item))
-      );
-      if (selectedBooking && selectedBooking.id === bookingId) {
-        setSelectedBooking({ ...selectedBooking, status: nextStatus });
-      }
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "خطا در ثبت درخواست لغو");
+    const res = await apiRequest<{ status?: string }>(
+      `/bookings/${bookingId}`,
+      { method: "DELETE" },
+      true
+    );
+    const nextStatus = (res.status || "cancel_pending_client").toLowerCase();
+    setBookings((prev) =>
+      prev.map((item) => (item.id === bookingId ? { ...item, status: nextStatus } : item))
+    );
+    if (selectedBooking && selectedBooking.id === bookingId) {
+      setSelectedBooking({ ...selectedBooking, status: nextStatus });
     }
   };
 
   const handleCancelMyBooking = async (bookingId: number) => {
-    try {
-      const res = await apiRequest<{ status?: string }>(
-        `/bookings/${bookingId}`,
-        { method: "DELETE" },
-        true
-      );
-      const nextStatus = (res.status || "cancel_pending_host").toLowerCase();
-      setMyBookings((prev) =>
-        prev.map((item) => (item.id === bookingId ? { ...item, status: nextStatus } : item))
-      );
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "خطا در ثبت درخواست لغو");
-    }
+    const res = await apiRequest<{ status?: string }>(
+      `/bookings/${bookingId}`,
+      { method: "DELETE" },
+      true
+    );
+    const nextStatus = (res.status || "cancel_pending_host").toLowerCase();
+    setMyBookings((prev) =>
+      prev.map((item) => (item.id === bookingId ? { ...item, status: nextStatus } : item))
+    );
   };
 
   const handleApproveCancel = async (bookingId: number, mode: "host" | "client") => {
+    setBusyBookingId(bookingId);
+    setApiError("");
     try {
       await apiRequest(`/bookings/${bookingId}/cancel/approve`, { method: "POST" }, true);
       if (mode === "host") {
@@ -848,11 +976,15 @@ export default function FreelancerDashboardPage() {
         );
       }
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "خطا در تایید لغو نوبت");
+      setApiError(err instanceof Error ? err.message : "خطا در تایید لغو نوبت");
+    } finally {
+      setBusyBookingId(null);
     }
   };
 
   const handleWithdrawCancel = async (bookingId: number, mode: "host" | "client") => {
+    setBusyBookingId(bookingId);
+    setApiError("");
     try {
       await apiRequest(`/bookings/${bookingId}/cancel/withdraw`, { method: "POST" }, true);
       if (mode === "host") {
@@ -868,12 +1000,15 @@ export default function FreelancerDashboardPage() {
         );
       }
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "خطا در بازگشت از درخواست لغو");
+      setApiError(err instanceof Error ? err.message : "خطا در بازگشت از درخواست لغو");
+    } finally {
+      setBusyBookingId(null);
     }
   };
 
   const handleConfirmCancelBooking = async () => {
     if (!bookingToCancel) return;
+    setModalError("");
     setIsCancellingBooking(true);
     try {
       if (bookingToCancel.mode === "host") {
@@ -882,21 +1017,39 @@ export default function FreelancerDashboardPage() {
         await handleCancelMyBooking(bookingToCancel.booking.id);
       }
       setBookingToCancel(null);
+    } catch (err: unknown) {
+      setModalError(err instanceof Error ? err.message : "خطا در ثبت درخواست لغو");
     } finally {
       setIsCancellingBooking(false);
     }
   };
 
-  const handleDeleteMyBookingHistory = async (bookingId: number) => {
+  const handleConfirmDeleteHistory = async () => {
+    if (!historyToDelete) return;
+    setModalError("");
+    setIsDeletingHistory(true);
     try {
+      const bookingId = historyToDelete.booking.id;
       await apiRequest(`/bookings/${bookingId}/history`, { method: "DELETE" }, true);
-      setMyBookings((prev) => prev.filter((item) => item.id !== bookingId));
+      if (historyToDelete.mode === "host") {
+        setBookings((prev) => prev.filter((item) => item.id !== bookingId));
+        if (selectedBooking && selectedBooking.id === bookingId) {
+          setSelectedBooking(null);
+        }
+      } else {
+        setMyBookings((prev) => prev.filter((item) => item.id !== bookingId));
+      }
+      setHistoryToDelete(null);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "خطا در حذف رزرو از تاریخچه");
+      setModalError(err instanceof Error ? err.message : "خطا در حذف رزرو از تاریخچه");
+    } finally {
+      setIsDeletingHistory(false);
     }
   };
 
   const handlePayMyBookingSandbox = async (bookingId: number) => {
+    setBusyBookingId(bookingId);
+    setApiError("");
     try {
       const updated = await apiRequest<BookingItem>(
         `/bookings/${bookingId}/pay`,
@@ -916,24 +1069,15 @@ export default function FreelancerDashboardPage() {
         )
       );
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "خطا در پرداخت آزمایشی نوبت");
-    }
-  };
-
-  const handleDeleteHostBookingHistory = async (bookingId: number) => {
-    try {
-      await apiRequest(`/bookings/${bookingId}/history`, { method: "DELETE" }, true);
-      setBookings((prev) => prev.filter((item) => item.id !== bookingId));
-      if (selectedBooking && selectedBooking.id === bookingId) {
-        setSelectedBooking(null);
-      }
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "خطا در حذف رزرو از تاریخچه");
+      setApiError(err instanceof Error ? err.message : "خطا در پرداخت آزمایشی نوبت");
+    } finally {
+      setBusyBookingId(null);
     }
   };
 
   const handleConfirmDeleteItem = async () => {
     if (!itemToDelete) return;
+    setModalError("");
     setIsDeletingItem(true);
     try {
       if (itemToDelete.type === "service") {
@@ -942,25 +1086,36 @@ export default function FreelancerDashboardPage() {
         await handleDeleteSlot(itemToDelete.slot.id);
       }
       setItemToDelete(null);
+    } catch (err: unknown) {
+      setModalError(err instanceof Error ? err.message : "خطا در حذف مورد انتخابی");
     } finally {
       setIsDeletingItem(false);
     }
   };
 
   const openBookingDetails = (b: BookingItem) => {
+    setModalError("");
+    setMeetingLinkMessage("");
     setSelectedBooking(b);
     setBookingMeetingLink(b.meeting_link || "");
   };
 
   const handleSaveBookingMeetingLink = async () => {
     if (!selectedBooking) return;
+    setModalError("");
+    setMeetingLinkMessage("");
+    const trimmedLink = bookingMeetingLink.trim();
+    if (trimmedLink && !(trimmedLink.startsWith("https://") || trimmedLink.startsWith("http://"))) {
+      setModalError("لینک جلسه باید با http:// یا https:// شروع شود.");
+      return;
+    }
     setIsSavingMeetingLink(true);
     try {
       const updated = await apiRequest<BookingItem>(
         `/bookings/${selectedBooking.id}/meeting-link`,
         {
           method: "PATCH",
-          body: JSON.stringify({ meeting_link: bookingMeetingLink.trim() || null }),
+          body: JSON.stringify({ meeting_link: trimmedLink || null }),
         },
         true
       );
@@ -971,8 +1126,9 @@ export default function FreelancerDashboardPage() {
           item.id === selectedBooking.id ? { ...item, meeting_link: nextLink } : item
         )
       );
+      setMeetingLinkMessage("✓ لینک جلسه با موفقیت ذخیره شد.");
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "خطا در ذخیره لینک جلسه");
+      setModalError(err instanceof Error ? err.message : "خطا در ذخیره لینک جلسه");
     } finally {
       setIsSavingMeetingLink(false);
     }
@@ -1009,6 +1165,10 @@ export default function FreelancerDashboardPage() {
     const numericPrice = Number(normalizedPrice);
     if (normalizedPrice === "" || isNaN(numericPrice) || numericPrice < 0) {
       setApiError("لطفاً مبلغ معتبر (عدد ۰ یا بیشتر) وارد کنید.");
+      return;
+    }
+    if (numericPrice > 2_000_000_000) {
+      setApiError("مبلغ تعرفه نمی‌تواند بیشتر از ۲ میلیارد تومان باشد.");
       return;
     }
 
@@ -1063,23 +1223,23 @@ export default function FreelancerDashboardPage() {
 
   const handleDeleteService = async (serviceId: number) => {
     if (!userSlug) return;
-    try {
-      await apiRequest(`/users/${userSlug}/services/${serviceId}`, { method: "DELETE" }, true);
-      const remaining = services.filter((s) => s.id !== serviceId);
-      setServices(remaining);
-      if (selectedSlotServiceId === serviceId) {
-        setSelectedSlotServiceId(remaining.length > 0 ? remaining[0].id : "");
-      }
-      await loadDashboardData();
-      await fetchSlotsForService();
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "خطا در حذف خدمت");
+    await apiRequest(`/users/${userSlug}/services/${serviceId}`, { method: "DELETE" }, true);
+    const remaining = services.filter((s) => s.id !== serviceId);
+    setServices(remaining);
+    if (selectedSlotServiceId === serviceId) {
+      setSelectedSlotServiceId(remaining.length > 0 ? remaining[0].id : "");
     }
+    await loadDashboardData();
+    await fetchSlotsForService();
   };
 
   const handleCreateSlot = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!userSlug || !selectedSlotServiceId || !slotDate || !slotStartTime) return;
+    if (!userSlug || !selectedSlotServiceId) return;
+    if (!slotDate || !slotStartTime) {
+      setApiError("لطفاً تاریخ شمسی و ساعت شروع را مشخص کنید.");
+      return;
+    }
 
     const srv = services.find((s) => s.id === Number(selectedSlotServiceId));
     const durationMinutes = srv?.duration_minutes || 60;
@@ -1142,7 +1302,11 @@ export default function FreelancerDashboardPage() {
 
   const handleCreateBulkSlots = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!userSlug || !selectedSlotServiceId || !bulkStartDate || !bulkEndDate) return;
+    if (!userSlug || !selectedSlotServiceId) return;
+    if (!bulkStartDate || !bulkEndDate) {
+      setApiError("لطفاً تاریخ شروع و پایان بازه را انتخاب کنید.");
+      return;
+    }
     if (bulkWeekdays.length === 0) {
       setApiError("لطفاً حداقل یک روز هفته را انتخاب کنید.");
       return;
@@ -1156,6 +1320,7 @@ export default function FreelancerDashboardPage() {
       const res = await apiRequest<{
         created_count: number;
         skipped_overlap_count: number;
+        skipped_past_count?: number;
       }>(
         `/users/${userSlug}/slots/bulk`,
         {
@@ -1173,12 +1338,16 @@ export default function FreelancerDashboardPage() {
         },
         true
       );
-      const skipNote =
-        res.skipped_overlap_count > 0
-          ? ` (${formatPersianNumber(res.skipped_overlap_count)} بازه به‌دلیل تداخل نادیده گرفته شد)`
-          : "";
+      const skipNotes: string[] = [];
+      if (res.skipped_overlap_count > 0) {
+        skipNotes.push(`${formatPersianNumber(res.skipped_overlap_count)} بازه تداخلی`);
+      }
+      if ((res.skipped_past_count ?? 0) > 0) {
+        skipNotes.push(`${formatPersianNumber(res.skipped_past_count ?? 0)} بازه در زمان گذشته`);
+      }
+      const skipSuffix = skipNotes.length > 0 ? ` (${skipNotes.join(" و ")} رد شد)` : "";
       setSlotMessage(
-        `✓ ${formatPersianNumber(res.created_count)} بازه زمانی جدید با موفقیت ساخته شد${skipNote}.`
+        `✓ ${formatPersianNumber(res.created_count)} بازه زمانی جدید با موفقیت ساخته شد${skipSuffix}.`
       );
       await fetchSlotsForService();
     } catch (err: unknown) {
@@ -1190,12 +1359,8 @@ export default function FreelancerDashboardPage() {
 
   const handleDeleteSlot = async (slotId: number) => {
     if (!userSlug) return;
-    try {
-      await apiRequest(`/users/${userSlug}/slots/${slotId}`, { method: "DELETE" }, true);
-      setSlots((prev) => prev.filter((s) => s.id !== slotId));
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "امکان حذف این اسلات وجود ندارد.");
-    }
+    await apiRequest(`/users/${userSlug}/slots/${slotId}`, { method: "DELETE" }, true);
+    setSlots((prev) => prev.filter((s) => s.id !== slotId));
   };
 
   const getServiceTitleById = (serviceId: number, fallback?: string) => {
@@ -1253,10 +1418,11 @@ export default function FreelancerDashboardPage() {
   const filteredCustomers = customersList.filter((c) => {
     const q = customerSearch.trim().toLowerCase();
     if (!q) return true;
+    const qDigits = toEnglishDigits(q);
     return (
       c.client_name.toLowerCase().includes(q) ||
       c.client_email.toLowerCase().includes(q) ||
-      c.client_phone.toLowerCase().includes(q)
+      c.client_phone.toLowerCase().includes(qDigits)
     );
   });
 
@@ -1317,7 +1483,7 @@ export default function FreelancerDashboardPage() {
   };
 
   if (!isMounted) {
-    return <div className="min-h-screen bg-[#04222B]" />;
+    return <div className="min-h-screen bg-transparent" />;
   }
 
   return (
@@ -1325,12 +1491,13 @@ export default function FreelancerDashboardPage() {
       dir="rtl"
       className={
         isDark
-          ? "min-h-screen bg-gradient-to-br from-[#04222B] via-[#0A3D4A] to-[#10606F] text-[#E2F4F0] font-sans relative overflow-x-hidden flex flex-col"
-          : "min-h-screen bg-gradient-to-br from-[#E2F4F0] via-[#F2F8F6] to-[#98D8D0]/30 text-[#04222B] font-sans relative overflow-x-hidden flex flex-col"
+          ? "min-h-screen bg-gradient-to-br from-[#04222B] via-[#0A3D4A] to-[#10606F] text-[#E2F4F0] font-sans relative overflow-x-clip flex flex-col dark-color-scheme"
+          : "min-h-screen bg-gradient-to-br from-[#E2F4F0] via-[#F2F8F6] to-[#98D8D0]/30 text-[#04222B] font-sans relative overflow-x-clip flex flex-col light-color-scheme"
       }
     >
       {/* هدر بالا */}
       <header
+        ref={headerRef}
         className={
           isDark
             ? "w-full border-b backdrop-blur-md sticky top-0 z-40 border-white/10 bg-[#04222B]/80"
@@ -1403,16 +1570,22 @@ export default function FreelancerDashboardPage() {
             <div className="relative">
               <button
                 type="button"
+                aria-expanded={showNotifications}
+                aria-label="اعلان‌ها"
                 onClick={() => {
                   const next = !showNotifications;
+                  if (next) {
+                    const bottom = headerRef.current?.getBoundingClientRect().bottom ?? 72;
+                    setNotifTop(Math.round(bottom + 8));
+                    refreshNotifications();
+                  }
                   setShowNotifications(next);
-                  if (next) refreshNotifications();
                 }}
                 title="اعلان‌ها"
                 className={
                   isDark
-                    ? "relative p-2 rounded-xl border cursor-pointer flex items-center justify-center bg-white/10 hover:bg-white/20 border-white/20 text-[#98D8D0] transition"
-                    : "relative p-2 rounded-xl border cursor-pointer flex items-center justify-center bg-white hover:bg-[#E2F4F0] border-[#1D8B94]/25 text-[#1D8B94] transition"
+                    ? "relative p-2.5 rounded-xl border cursor-pointer flex items-center justify-center bg-white/10 hover:bg-white/20 border-white/20 text-[#98D8D0] transition"
+                    : "relative p-2.5 rounded-xl border cursor-pointer flex items-center justify-center bg-white hover:bg-[#E2F4F0] border-[#1D8B94]/25 text-[#1D8B94] transition"
                 }
               >
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -1424,58 +1597,6 @@ export default function FreelancerDashboardPage() {
                   </span>
                 )}
               </button>
-
-              {showNotifications && (
-                <div
-                  className={
-                    isDark
-                      ? "fixed inset-x-4 top-20 sm:absolute sm:inset-x-auto sm:top-auto sm:left-0 sm:mt-2 sm:w-80 max-h-96 overflow-y-auto rounded-2xl border border-white/15 bg-[#04222B] shadow-2xl z-50 p-3 space-y-2 text-right"
-                      : "fixed inset-x-4 top-20 sm:absolute sm:inset-x-auto sm:top-auto sm:left-0 sm:mt-2 sm:w-80 max-h-96 overflow-y-auto rounded-2xl border border-[#98D8D0] bg-white shadow-2xl z-50 p-3 space-y-2 text-right"
-                  }
-                >
-                  <div className="flex items-center justify-between pb-2 border-b border-current/10">
-                    <span className="text-xs font-bold">اعلان‌ها</span>
-                    {unreadNotifs > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleMarkAllNotificationsRead}
-                        className={
-                          isDark
-                            ? "text-[11px] text-[#4FB8B4] hover:underline cursor-pointer"
-                            : "text-[11px] text-[#1D8B94] font-semibold hover:underline cursor-pointer"
-                        }
-                      >
-                        خواندن همه ✓
-                      </button>
-                    )}
-                  </div>
-                  {notifications.length === 0 ? (
-                    <p className="text-xs opacity-65 py-4 text-center">اعلانی وجود ندارد.</p>
-                  ) : (
-                    notifications.map((n) => (
-                      <div
-                        key={n.id}
-                        onClick={() => !n.is_read && handleMarkNotificationRead(n.id)}
-                        className={
-                          n.is_read
-                            ? isDark
-                              ? "p-2.5 rounded-xl text-xs opacity-70 bg-white/5"
-                              : "p-2.5 rounded-xl text-xs opacity-80 bg-slate-100 border border-slate-200/70"
-                            : isDark
-                            ? "p-2.5 rounded-xl text-xs bg-[#1D8B94]/20 border border-[#4FB8B4]/30 cursor-pointer"
-                            : "p-2.5 rounded-xl text-xs bg-[#E2F4F0] border border-[#1D8B94]/25 cursor-pointer"
-                        }
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <strong className="text-[11px]">{n.title}</strong>
-                          {!n.is_read && <span className="w-2 h-2 rounded-full bg-[#4FB8B4] shrink-0" />}
-                        </div>
-                        <p className="text-[11px] opacity-85 mt-1 leading-relaxed">{n.message}</p>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
             </div>
 
             <button
@@ -1514,8 +1635,84 @@ export default function FreelancerDashboardPage() {
         </div>
       </header>
 
+      {/* منوی بازشوی اعلان‌ها خارج از هدر (برای جلوگیری از هم‌پوشانی و تداخل backdrop-filter) */}
+      {showNotifications && (
+        <>
+          <div
+            onClick={() => setShowNotifications(false)}
+            className="fixed inset-0 z-50 bg-black/20 sm:bg-transparent"
+          />
+          <div
+            role="dialog"
+            aria-label="اعلان‌ها"
+            style={{ top: notifTop }}
+            className={
+              isDark
+                ? "fixed inset-x-4 sm:inset-x-auto sm:left-6 z-50 sm:w-80 max-h-[70vh] overflow-y-auto rounded-2xl border border-white/15 bg-[#04222B] shadow-2xl p-3 space-y-2 text-right"
+                : "fixed inset-x-4 sm:inset-x-auto sm:left-6 z-50 sm:w-80 max-h-[70vh] overflow-y-auto rounded-2xl border border-[#98D8D0] bg-white shadow-2xl p-3 space-y-2 text-right"
+            }
+          >
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-current/10">
+              <span className="text-xs font-bold">اعلان‌ها</span>
+              <div className="flex items-center gap-2">
+                {unreadNotifs > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleMarkAllNotificationsRead}
+                    className={
+                      isDark
+                        ? "text-[11px] text-[#4FB8B4] hover:underline cursor-pointer"
+                        : "text-[11px] text-[#1D8B94] font-semibold hover:underline cursor-pointer"
+                    }
+                  >
+                    خواندن همه ✓
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowNotifications(false)}
+                  aria-label="بستن اعلان‌ها"
+                  className={
+                    isDark
+                      ? "text-xs px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+                      : "text-xs px-2 py-0.5 rounded-lg bg-[#E2F4F0] hover:bg-[#98D8D0]/50 text-[#04222B] cursor-pointer"
+                  }
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+            {notifications.length === 0 ? (
+              <p className="text-xs opacity-65 py-4 text-center">اعلانی وجود ندارد.</p>
+            ) : (
+              notifications.map((n) => (
+                <div
+                  key={n.id}
+                  onClick={() => !n.is_read && handleMarkNotificationRead(n.id)}
+                  className={
+                    n.is_read
+                      ? isDark
+                        ? "p-2.5 rounded-xl text-xs opacity-70 bg-white/5"
+                        : "p-2.5 rounded-xl text-xs opacity-80 bg-slate-100 border border-slate-200/70"
+                      : isDark
+                      ? "p-2.5 rounded-xl text-xs bg-[#1D8B94]/20 border border-[#4FB8B4]/30 cursor-pointer"
+                      : "p-2.5 rounded-xl text-xs bg-[#E2F4F0] border border-[#1D8B94]/25 cursor-pointer"
+                  }
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <strong className="text-[11px]">{n.title}</strong>
+                    {!n.is_read && <span className="w-2 h-2 rounded-full bg-[#4FB8B4] shrink-0" />}
+                  </div>
+                  <p className="text-[11px] opacity-85 mt-1 leading-relaxed">{n.message}</p>
+                </div>
+              ))
+            )}
+          </div>
+        </>
+      )}
+
       {/* بدنه اصلی داشبورد */}
-      <div className="max-w-7xl w-full mx-auto px-6 py-8 grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1 relative z-10">
+      <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1 relative z-10">
         {/* سایدبار راست */}
         <aside className="lg:col-span-3 space-y-4">
           <div
@@ -1532,9 +1729,9 @@ export default function FreelancerDashboardPage() {
                   : "flex items-center gap-3 pb-4 border-b border-[#98D8D0]/40"
               }
             >
-              {profileAvatarUrl ? (
+              {savedAvatarUrl ? (
                 <img
-                  src={profileAvatarUrl}
+                  src={savedAvatarUrl}
                   alt={userName || "آواتار"}
                   className="w-11 h-11 rounded-2xl object-cover shrink-0 border border-white/15"
                 />
@@ -1570,9 +1767,10 @@ export default function FreelancerDashboardPage() {
               )}
             </div>
 
-            <nav className="flex lg:flex-col items-center lg:items-stretch gap-2 lg:gap-1.5 overflow-x-auto lg:overflow-visible pb-1 lg:pb-0 whitespace-nowrap text-right">
+            <nav ref={navRef} className="flex lg:flex-col items-center lg:items-stretch gap-2 lg:gap-1.5 overflow-x-auto lg:overflow-visible pb-1.5 lg:pb-0 whitespace-nowrap text-right">
               <button
                 type="button"
+                data-tab="overview"
                 onClick={() => selectTab("overview")}
                 className={
                   activeTab === "overview"
@@ -1590,6 +1788,7 @@ export default function FreelancerDashboardPage() {
 
               <button
                 type="button"
+                data-tab="bookings"
                 onClick={() => selectTab("bookings")}
                 className={
                   activeTab === "bookings"
@@ -1620,6 +1819,7 @@ export default function FreelancerDashboardPage() {
 
               <button
                 type="button"
+                data-tab="my-bookings"
                 onClick={() => selectTab("my-bookings")}
                 className={
                   activeTab === "my-bookings"
@@ -1650,6 +1850,7 @@ export default function FreelancerDashboardPage() {
 
               <button
                 type="button"
+                data-tab="customers"
                 onClick={() => selectTab("customers")}
                 className={
                   activeTab === "customers"
@@ -1680,6 +1881,7 @@ export default function FreelancerDashboardPage() {
 
               <button
                 type="button"
+                data-tab="services"
                 onClick={() => selectTab("services")}
                 className={
                   activeTab === "services"
@@ -1697,6 +1899,7 @@ export default function FreelancerDashboardPage() {
 
               <button
                 type="button"
+                data-tab="schedule"
                 onClick={() => selectTab("schedule")}
                 className={
                   activeTab === "schedule"
@@ -1714,6 +1917,7 @@ export default function FreelancerDashboardPage() {
 
               <button
                 type="button"
+                data-tab="profile"
                 onClick={() => {
                   setProfileMessage("");
                   selectTab("profile");
@@ -1788,7 +1992,7 @@ export default function FreelancerDashboardPage() {
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                 <div
                   className={
                     isDark
@@ -1857,7 +2061,7 @@ export default function FreelancerDashboardPage() {
                     : "p-6 rounded-3xl border bg-white/90 border-white space-y-4 shadow-md"
                 }
               >
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className={isDark ? "font-bold text-base text-white" : "font-bold text-base text-[#04222B]"}>
                     نزدیک‌ترین جلسات رزرو شده
                   </h2>
@@ -1953,8 +2157,8 @@ export default function FreelancerDashboardPage() {
                 <div
                   className={
                     isDark
-                      ? "flex items-center gap-1.5 p-1 rounded-2xl bg-white/5 border border-white/10 text-xs"
-                      : "flex items-center gap-1.5 p-1 rounded-2xl bg-[#E2F4F0] border border-[#98D8D0]/40 text-xs"
+                      ? "flex flex-wrap items-center gap-1.5 p-1 rounded-2xl bg-white/5 border border-white/10 text-xs"
+                      : "flex flex-wrap items-center gap-1.5 p-1 rounded-2xl bg-[#E2F4F0] border border-[#98D8D0]/40 text-xs"
                   }
                 >
                   <button
@@ -2068,11 +2272,12 @@ export default function FreelancerDashboardPage() {
                               ) : b.status === "cancel_pending_client" ? (
                                 <button
                                   type="button"
+                                  disabled={busyBookingId === b.id}
                                   onClick={() => handleWithdrawCancel(b.id, "host")}
                                   className={
                                     isDark
-                                      ? "px-2.5 py-1.5 rounded-xl text-xs bg-amber-500/15 hover:bg-amber-500 text-amber-300 hover:text-white cursor-pointer transition shrink-0"
-                                      : "px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500 text-amber-800 hover:text-white cursor-pointer transition shrink-0"
+                                      ? "px-2.5 py-1.5 rounded-xl text-xs bg-amber-500/15 hover:bg-amber-500 disabled:opacity-50 text-amber-300 hover:text-white cursor-pointer transition shrink-0"
+                                      : "px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500 disabled:opacity-50 text-amber-800 hover:text-white cursor-pointer transition shrink-0"
                                   }
                                 >
                                   انصراف از لغو
@@ -2081,22 +2286,24 @@ export default function FreelancerDashboardPage() {
                                 <>
                                   <button
                                     type="button"
+                                    disabled={busyBookingId === b.id}
                                     onClick={() => handleApproveCancel(b.id, "host")}
                                     className={
                                       isDark
-                                        ? "px-2.5 py-1.5 rounded-xl text-xs bg-rose-500/15 hover:bg-rose-500 text-rose-300 hover:text-white cursor-pointer transition shrink-0"
-                                        : "px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500 text-rose-700 hover:text-white cursor-pointer transition shrink-0"
+                                        ? "px-2.5 py-1.5 rounded-xl text-xs bg-rose-500/15 hover:bg-rose-500 disabled:opacity-50 text-rose-300 hover:text-white cursor-pointer transition shrink-0"
+                                        : "px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500 disabled:opacity-50 text-rose-700 hover:text-white cursor-pointer transition shrink-0"
                                     }
                                   >
                                     تایید لغو
                                   </button>
                                   <button
                                     type="button"
+                                    disabled={busyBookingId === b.id}
                                     onClick={() => handleWithdrawCancel(b.id, "host")}
                                     className={
                                       isDark
-                                        ? "px-2.5 py-1.5 rounded-xl text-xs bg-emerald-500/15 hover:bg-emerald-500 text-emerald-300 hover:text-white cursor-pointer transition shrink-0"
-                                        : "px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500/15 hover:bg-emerald-600 text-emerald-700 hover:text-white cursor-pointer transition shrink-0"
+                                        ? "px-2.5 py-1.5 rounded-xl text-xs bg-emerald-500/15 hover:bg-emerald-500 disabled:opacity-50 text-emerald-300 hover:text-white cursor-pointer transition shrink-0"
+                                        : "px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500/15 hover:bg-emerald-600 disabled:opacity-50 text-emerald-700 hover:text-white cursor-pointer transition shrink-0"
                                     }
                                   >
                                     رد لغو
@@ -2105,11 +2312,15 @@ export default function FreelancerDashboardPage() {
                               ) : (
                                 <button
                                   type="button"
-                                  onClick={() => handleDeleteHostBookingHistory(b.id)}
+                                  disabled={busyBookingId === b.id}
+                                  onClick={() => {
+                                    setModalError("");
+                                    setHistoryToDelete({ booking: b, mode: "host" });
+                                  }}
                                   className={
                                     isDark
-                                      ? "px-2.5 py-1.5 rounded-xl text-xs bg-white/10 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/25 cursor-pointer transition shrink-0"
-                                      : "px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-rose-50 hover:bg-rose-500 text-rose-700 hover:text-white border border-rose-500/30 cursor-pointer transition shrink-0"
+                                      ? "px-2.5 py-1.5 rounded-xl text-xs bg-white/10 hover:bg-rose-500 disabled:opacity-50 text-rose-300 hover:text-white border border-rose-500/25 cursor-pointer transition shrink-0"
+                                      : "px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-rose-50 hover:bg-rose-500 disabled:opacity-50 text-rose-700 hover:text-white border border-rose-500/30 cursor-pointer transition shrink-0"
                                   }
                                 >
                                   حذف از تاریخچه
@@ -2203,7 +2414,7 @@ export default function FreelancerDashboardPage() {
                           >
                             {getServiceTitleById(b.service_id, b.service_title)}
                           </td>
-                          <td className="py-3.5 px-2 truncate" title={formatPrice(b.price)}>
+                          <td className="py-3.5 px-2" title={formatPrice(b.price)}>
                             <div className="flex flex-col gap-0.5">
                               <span>{formatPrice(b.price)}</span>
                               {b.payment_status === "PAID" ? (
@@ -2228,10 +2439,11 @@ export default function FreelancerDashboardPage() {
                               {b.payment_status === "PENDING" && b.status === "confirmed" && (
                                 <button
                                   type="button"
+                                  disabled={busyBookingId === b.id}
                                   onClick={() => handlePayMyBookingSandbox(b.id)}
-                                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer transition"
+                                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white cursor-pointer transition"
                                 >
-                                  پرداخت (آزمایشی)
+                                  {busyBookingId === b.id ? "در حال پردازش..." : "پرداخت (آزمایشی)"}
                                 </button>
                               )}
                               {b.meeting_link && b.status !== "cancelled" && b.payment_status !== "PENDING" && (
@@ -2264,6 +2476,7 @@ export default function FreelancerDashboardPage() {
                                   <button
                                     type="button"
                                     onClick={() => {
+                                      setModalError("");
                                       setBookingToReview(b);
                                       setReviewRating(5);
                                       setReviewComment("");
@@ -2292,11 +2505,12 @@ export default function FreelancerDashboardPage() {
                               ) : b.status === "cancel_pending_host" ? (
                                 <button
                                   type="button"
+                                  disabled={busyBookingId === b.id}
                                   onClick={() => handleWithdrawCancel(b.id, "client")}
                                   className={
                                     isDark
-                                      ? "px-3 py-1.5 rounded-xl text-xs bg-amber-500/15 hover:bg-amber-500 text-amber-300 hover:text-white cursor-pointer transition"
-                                      : "px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500 text-amber-800 hover:text-white cursor-pointer transition"
+                                      ? "px-3 py-1.5 rounded-xl text-xs bg-amber-500/15 hover:bg-amber-500 disabled:opacity-50 text-amber-300 hover:text-white cursor-pointer transition"
+                                      : "px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500 disabled:opacity-50 text-amber-800 hover:text-white cursor-pointer transition"
                                   }
                                 >
                                   انصراف از لغو
@@ -2305,22 +2519,24 @@ export default function FreelancerDashboardPage() {
                                 <>
                                   <button
                                     type="button"
+                                    disabled={busyBookingId === b.id}
                                     onClick={() => handleApproveCancel(b.id, "client")}
                                     className={
                                       isDark
-                                        ? "px-3 py-1.5 rounded-xl text-xs bg-rose-500/15 hover:bg-rose-500 text-rose-300 hover:text-white cursor-pointer transition"
-                                        : "px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500 text-rose-700 hover:text-white cursor-pointer transition"
+                                        ? "px-3 py-1.5 rounded-xl text-xs bg-rose-500/15 hover:bg-rose-500 disabled:opacity-50 text-rose-300 hover:text-white cursor-pointer transition"
+                                        : "px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500 disabled:opacity-50 text-rose-700 hover:text-white cursor-pointer transition"
                                     }
                                   >
                                     تایید لغو
                                   </button>
                                   <button
                                     type="button"
+                                    disabled={busyBookingId === b.id}
                                     onClick={() => handleWithdrawCancel(b.id, "client")}
                                     className={
                                       isDark
-                                        ? "px-3 py-1.5 rounded-xl text-xs bg-emerald-500/15 hover:bg-emerald-500 text-emerald-300 hover:text-white cursor-pointer transition"
-                                        : "px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500/15 hover:bg-emerald-600 text-emerald-700 hover:text-white cursor-pointer transition"
+                                        ? "px-3 py-1.5 rounded-xl text-xs bg-emerald-500/15 hover:bg-emerald-500 disabled:opacity-50 text-emerald-300 hover:text-white cursor-pointer transition"
+                                        : "px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500/15 hover:bg-emerald-600 disabled:opacity-50 text-emerald-700 hover:text-white cursor-pointer transition"
                                     }
                                   >
                                     رد لغو
@@ -2329,11 +2545,15 @@ export default function FreelancerDashboardPage() {
                               ) : (
                                 <button
                                   type="button"
-                                  onClick={() => handleDeleteMyBookingHistory(b.id)}
+                                  disabled={busyBookingId === b.id}
+                                  onClick={() => {
+                                    setModalError("");
+                                    setHistoryToDelete({ booking: b, mode: "client" });
+                                  }}
                                   className={
                                     isDark
-                                      ? "px-3 py-1.5 rounded-xl text-xs bg-white/10 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/25 cursor-pointer transition"
-                                      : "px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-50 hover:bg-rose-500 text-rose-700 hover:text-white border border-rose-500/30 cursor-pointer transition"
+                                      ? "px-3 py-1.5 rounded-xl text-xs bg-white/10 hover:bg-rose-500 disabled:opacity-50 text-rose-300 hover:text-white border border-rose-500/25 cursor-pointer transition"
+                                      : "px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-50 hover:bg-rose-500 disabled:opacity-50 text-rose-700 hover:text-white border border-rose-500/30 cursor-pointer transition"
                                   }
                                 >
                                   حذف از تاریخچه
@@ -2376,8 +2596,8 @@ export default function FreelancerDashboardPage() {
                   placeholder="جستجو نام، ایمیل یا موبایل..."
                   className={
                     isDark
-                      ? "w-full sm:w-64 px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs text-white placeholder:text-white/40 focus:outline-none focus:border-[#4FB8B4]"
-                      : "w-full sm:w-64 px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs text-[#04222B] placeholder:text-[#04222B]/40 focus:outline-none focus:border-[#1D8B94]"
+                      ? "w-full sm:w-64 px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-xs text-white placeholder:text-white/40 focus:outline-none focus:border-[#4FB8B4]"
+                      : "w-full sm:w-64 px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-xs text-[#04222B] placeholder:text-[#04222B]/40 focus:outline-none focus:border-[#1D8B94]"
                   }
                 />
               </div>
@@ -2494,8 +2714,8 @@ export default function FreelancerDashboardPage() {
                         placeholder="مثلاً: مشاوره رزومه و مصاحبه"
                         className={
                           isDark
-                            ? "w-full px-3.5 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs text-white focus:outline-none"
-                            : "w-full px-3.5 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs text-[#04222B] focus:outline-none"
+                            ? "w-full px-3.5 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-xs text-white focus:outline-none"
+                            : "w-full px-3.5 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-xs text-[#04222B] focus:outline-none"
                         }
                       />
                     </div>
@@ -2506,8 +2726,8 @@ export default function FreelancerDashboardPage() {
                         onChange={(e) => setServiceDuration(Number(e.target.value))}
                         className={
                           isDark
-                            ? "w-full px-3.5 py-2.5 rounded-xl border bg-[#0A3D4A] border-white/15 text-xs text-white focus:outline-none"
-                            : "w-full px-3.5 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs text-[#04222B] focus:outline-none"
+                            ? "w-full px-3.5 py-2.5 rounded-xl border bg-[#0A3D4A] border-white/15 text-base sm:text-xs text-white focus:outline-none"
+                            : "w-full px-3.5 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-xs text-[#04222B] focus:outline-none"
                         }
                       >
                         <option value={15}>۱۵ دقیقه</option>
@@ -2530,11 +2750,11 @@ export default function FreelancerDashboardPage() {
                             : ""
                         }
                         onChange={(e) => setServicePrice(toEnglishDigits(e.target.value).replace(/[^\d]/g, ""))}
-                        placeholder="مثلاً: 600,000"
+                        placeholder="600,000"
                         className={
                           isDark
-                            ? "w-full px-3.5 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs text-white focus:outline-none"
-                            : "w-full px-3.5 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs text-[#04222B] focus:outline-none"
+                            ? "w-full px-3.5 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-xs text-white text-left focus:outline-none"
+                            : "w-full px-3.5 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-xs text-[#04222B] text-left focus:outline-none"
                         }
                       />
                     </div>
@@ -2548,8 +2768,8 @@ export default function FreelancerDashboardPage() {
                       placeholder="توضیح مختصر درباره محتوای این جلسه..."
                       className={
                         isDark
-                          ? "w-full px-3.5 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs text-white focus:outline-none"
-                          : "w-full px-3.5 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs text-[#04222B] focus:outline-none"
+                          ? "w-full px-3.5 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-xs text-white focus:outline-none"
+                          : "w-full px-3.5 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-xs text-[#04222B] focus:outline-none"
                       }
                     />
                   </div>
@@ -2565,8 +2785,8 @@ export default function FreelancerDashboardPage() {
                       placeholder="https://meet.google.com/xxx-yyyy-zzz"
                       className={
                         isDark
-                          ? "w-full px-3.5 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs text-white text-left focus:outline-none"
-                          : "w-full px-3.5 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs text-[#04222B] text-left focus:outline-none"
+                          ? "w-full px-3.5 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-xs text-white text-left focus:outline-none"
+                          : "w-full px-3.5 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-xs text-[#04222B] text-left focus:outline-none"
                       }
                     />
                   </div>
@@ -2597,7 +2817,7 @@ export default function FreelancerDashboardPage() {
                   هنوز خدمتی تعریف نکرده‌اید. روی «+ افزودن خدمت جدید» کلیک کنید.
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                   {services.map((srv) => (
                     <div
                       key={srv.id}
@@ -2642,8 +2862,8 @@ export default function FreelancerDashboardPage() {
                       <div
                         className={
                           isDark
-                            ? "pt-4 border-t border-white/10 flex items-center justify-between gap-2"
-                            : "pt-4 border-t border-[#98D8D0]/40 flex items-center justify-between gap-2"
+                            ? "pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-2"
+                            : "pt-4 border-t border-[#98D8D0]/40 flex flex-wrap items-center justify-between gap-2"
                         }
                       >
                         <span className={isDark ? "text-sm font-bold text-[#98D8D0]" : "text-sm font-bold text-[#1D8B94]"}>
@@ -2663,7 +2883,10 @@ export default function FreelancerDashboardPage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => setItemToDelete({ type: "service", service: srv })}
+                            onClick={() => {
+                              setModalError("");
+                              setItemToDelete({ type: "service", service: srv });
+                            }}
                             className={
                               isDark
                                 ? "text-xs px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500 text-rose-400 hover:text-white cursor-pointer transition"
@@ -2757,7 +2980,7 @@ export default function FreelancerDashboardPage() {
                         : "p-5 rounded-2xl border border-[#98D8D0]/50 bg-[#F2F8F6] space-y-4"
                     }
                   >
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
                       <div>
                         <label className="block text-xs font-semibold mb-1.5">۱. انتخاب خدمت *</label>
                         <select
@@ -2765,8 +2988,8 @@ export default function FreelancerDashboardPage() {
                           onChange={(e) => setSelectedSlotServiceId(Number(e.target.value))}
                           className={
                             isDark
-                              ? "w-full px-3 py-2.5 rounded-xl border bg-[#04222B] border-white/20 text-xs text-white focus:outline-none"
-                              : "w-full px-3 py-2.5 rounded-xl border bg-white border-[#98D8D0] text-xs text-[#04222B] focus:outline-none"
+                              ? "w-full px-3 py-2.5 rounded-xl border bg-[#04222B] border-white/20 text-base sm:text-xs text-white focus:outline-none"
+                              : "w-full px-3 py-2.5 rounded-xl border bg-white border-[#98D8D0] text-base sm:text-xs text-[#04222B] focus:outline-none"
                           }
                         >
                           {services.map((srv) => (
@@ -2785,13 +3008,15 @@ export default function FreelancerDashboardPage() {
                           calendar={persian}
                           locale={persian_fa}
                           minDate={todayDate}
-                          calendarPosition="bottom-right"
+                          portal
+                          calendarPosition="bottom-center"
+                          className={isDark ? "soloportal-rmdp-dark" : ""}
                           format="YYYY/MM/DD"
                           containerClassName="w-full"
                           inputClass={
                             isDark
-                              ? "w-full px-3 py-2.5 rounded-xl border bg-[#04222B] border-white/20 text-xs text-white focus:outline-none text-right"
-                              : "w-full px-3 py-2.5 rounded-xl border bg-white border-[#98D8D0] text-xs text-[#04222B] focus:outline-none text-right"
+                              ? "w-full px-3 py-2.5 rounded-xl border bg-[#04222B] border-white/20 text-base sm:text-xs text-white focus:outline-none text-right"
+                              : "w-full px-3 py-2.5 rounded-xl border bg-white border-[#98D8D0] text-base sm:text-xs text-[#04222B] focus:outline-none text-right"
                           }
                           placeholder="انتخاب تاریخ شمسی"
                         />
@@ -2815,8 +3040,8 @@ export default function FreelancerDashboardPage() {
                               }}
                               className={
                                 isDark
-                                  ? "w-full px-3 py-2.5 rounded-xl border bg-[#04222B] border-white/20 text-xs text-white focus:outline-none"
-                                  : "w-full px-3 py-2.5 rounded-xl border bg-white border-[#98D8D0] text-xs text-[#04222B] focus:outline-none"
+                                  ? "w-full px-3 py-2.5 rounded-xl border bg-[#04222B] border-white/20 text-base sm:text-xs text-white focus:outline-none"
+                                  : "w-full px-3 py-2.5 rounded-xl border bg-white border-[#98D8D0] text-base sm:text-xs text-[#04222B] focus:outline-none"
                               }
                             />
                           );
@@ -2824,15 +3049,17 @@ export default function FreelancerDashboardPage() {
                       </div>
 
                       <div>
-                        <label className="block text-xs font-semibold mb-1.5">۴. ساعت پایان (خودکار)</label>
+                        <label className="block text-xs font-semibold mb-1.5">
+                          ۴. ساعت پایان (خودکار){slotEndNextDay ? " — روز بعد" : ""}
+                        </label>
                         <input
                           type="time"
                           value={slotEndTime}
                           readOnly
                           className={
                             isDark
-                              ? "w-full px-3 py-2.5 rounded-xl border bg-white/5 border-white/10 text-xs text-[#98D8D0] cursor-not-allowed"
-                              : "w-full px-3 py-2.5 rounded-xl border bg-[#E2F4F0]/60 border-[#98D8D0]/50 text-xs text-[#1D8B94] cursor-not-allowed"
+                              ? "w-full px-3 py-2.5 rounded-xl border bg-white/5 border-white/10 text-base sm:text-xs text-[#98D8D0] cursor-not-allowed"
+                              : "w-full px-3 py-2.5 rounded-xl border bg-[#E2F4F0]/60 border-[#98D8D0]/50 text-base sm:text-xs text-[#1D8B94] cursor-not-allowed"
                           }
                         />
                       </div>
@@ -2873,8 +3100,8 @@ export default function FreelancerDashboardPage() {
                           onChange={(e) => setSelectedSlotServiceId(Number(e.target.value))}
                           className={
                             isDark
-                              ? "w-full px-3 py-2.5 rounded-xl border bg-[#04222B] border-white/20 text-xs text-white focus:outline-none"
-                              : "w-full px-3 py-2.5 rounded-xl border bg-white border-[#98D8D0] text-xs text-[#04222B] focus:outline-none"
+                              ? "w-full px-3 py-2.5 rounded-xl border bg-[#04222B] border-white/20 text-base sm:text-xs text-white focus:outline-none"
+                              : "w-full px-3 py-2.5 rounded-xl border bg-white border-[#98D8D0] text-base sm:text-xs text-[#04222B] focus:outline-none"
                           }
                         >
                           {services.map((srv) => (
@@ -2893,13 +3120,15 @@ export default function FreelancerDashboardPage() {
                           calendar={persian}
                           locale={persian_fa}
                           minDate={todayDate}
-                          calendarPosition="bottom-right"
+                          portal
+                          calendarPosition="bottom-center"
+                          className={isDark ? "soloportal-rmdp-dark" : ""}
                           format="YYYY/MM/DD"
                           containerClassName="w-full"
                           inputClass={
                             isDark
-                              ? "w-full px-3 py-2.5 rounded-xl border bg-[#04222B] border-white/20 text-xs text-white focus:outline-none text-right"
-                              : "w-full px-3 py-2.5 rounded-xl border bg-white border-[#98D8D0] text-xs text-[#04222B] focus:outline-none text-right"
+                              ? "w-full px-3 py-2.5 rounded-xl border bg-[#04222B] border-white/20 text-base sm:text-xs text-white focus:outline-none text-right"
+                              : "w-full px-3 py-2.5 rounded-xl border bg-white border-[#98D8D0] text-base sm:text-xs text-[#04222B] focus:outline-none text-right"
                           }
                         />
                       </div>
@@ -2912,13 +3141,15 @@ export default function FreelancerDashboardPage() {
                           calendar={persian}
                           locale={persian_fa}
                           minDate={bulkPersianStart || todayDate}
-                          calendarPosition="bottom-right"
+                          portal
+                          calendarPosition="bottom-center"
+                          className={isDark ? "soloportal-rmdp-dark" : ""}
                           format="YYYY/MM/DD"
                           containerClassName="w-full"
                           inputClass={
                             isDark
-                              ? "w-full px-3 py-2.5 rounded-xl border bg-[#04222B] border-white/20 text-xs text-white focus:outline-none text-right"
-                              : "w-full px-3 py-2.5 rounded-xl border bg-white border-[#98D8D0] text-xs text-[#04222B] focus:outline-none text-right"
+                              ? "w-full px-3 py-2.5 rounded-xl border bg-[#04222B] border-white/20 text-base sm:text-xs text-white focus:outline-none text-right"
+                              : "w-full px-3 py-2.5 rounded-xl border bg-white border-[#98D8D0] text-base sm:text-xs text-[#04222B] focus:outline-none text-right"
                           }
                         />
                       </div>
@@ -2966,8 +3197,8 @@ export default function FreelancerDashboardPage() {
                           onChange={(e) => setBulkDailyStart(e.target.value)}
                           className={
                             isDark
-                              ? "w-full px-3 py-2.5 rounded-xl border bg-[#04222B] border-white/20 text-xs text-white focus:outline-none"
-                              : "w-full px-3 py-2.5 rounded-xl border bg-white border-[#98D8D0] text-xs text-[#04222B] focus:outline-none"
+                              ? "w-full px-3 py-2.5 rounded-xl border bg-[#04222B] border-white/20 text-base sm:text-xs text-white focus:outline-none"
+                              : "w-full px-3 py-2.5 rounded-xl border bg-white border-[#98D8D0] text-base sm:text-xs text-[#04222B] focus:outline-none"
                           }
                         />
                       </div>
@@ -2980,8 +3211,8 @@ export default function FreelancerDashboardPage() {
                           onChange={(e) => setBulkDailyEnd(e.target.value)}
                           className={
                             isDark
-                              ? "w-full px-3 py-2.5 rounded-xl border bg-[#04222B] border-white/20 text-xs text-white focus:outline-none"
-                              : "w-full px-3 py-2.5 rounded-xl border bg-white border-[#98D8D0] text-xs text-[#04222B] focus:outline-none"
+                              ? "w-full px-3 py-2.5 rounded-xl border bg-[#04222B] border-white/20 text-base sm:text-xs text-white focus:outline-none"
+                              : "w-full px-3 py-2.5 rounded-xl border bg-white border-[#98D8D0] text-base sm:text-xs text-[#04222B] focus:outline-none"
                           }
                         />
                       </div>
@@ -3000,8 +3231,8 @@ export default function FreelancerDashboardPage() {
                           placeholder="0"
                           className={
                             isDark
-                              ? "w-full px-3 py-2.5 rounded-xl border bg-[#04222B] border-white/20 text-xs text-white focus:outline-none"
-                              : "w-full px-3 py-2.5 rounded-xl border bg-white border-[#98D8D0] text-xs text-[#04222B] focus:outline-none"
+                              ? "w-full px-3 py-2.5 rounded-xl border bg-[#04222B] border-white/20 text-base sm:text-xs text-white text-left focus:outline-none"
+                              : "w-full px-3 py-2.5 rounded-xl border bg-white border-[#98D8D0] text-base sm:text-xs text-[#04222B] text-left focus:outline-none"
                           }
                         />
                       </div>
@@ -3189,7 +3420,10 @@ export default function FreelancerDashboardPage() {
                                   {!slot.is_booked && (
                                     <button
                                       type="button"
-                                      onClick={() => setItemToDelete({ type: "slot", slot })}
+                                      onClick={() => {
+                                        setModalError("");
+                                        setItemToDelete({ type: "slot", slot });
+                                      }}
                                       className={
                                         isDark
                                           ? "px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500 text-rose-400 hover:text-white cursor-pointer transition"
@@ -3439,8 +3673,8 @@ export default function FreelancerDashboardPage() {
                             placeholder="مثلاً: علی رضایی"
                             className={
                               isDark
-                                ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
-                                : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
+                                ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
+                                : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
                             }
                           />
                         </div>
@@ -3470,8 +3704,8 @@ export default function FreelancerDashboardPage() {
                               placeholder="your-name"
                               className={
                                 isDark
-                                  ? "w-full px-3 py-2.5 rounded-r-xl border bg-white/5 border-white/15 text-xs sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
-                                  : "w-full px-3 py-2.5 rounded-r-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
+                                  ? "w-full px-3 py-2.5 rounded-r-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
+                                  : "w-full px-3 py-2.5 rounded-r-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
                               }
                             />
                           </div>
@@ -3492,8 +3726,8 @@ export default function FreelancerDashboardPage() {
                             placeholder="09123456789"
                             className={
                               isDark
-                                ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs sm:text-sm text-white text-left focus:outline-none focus:border-[#4FB8B4]"
-                                : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs sm:text-sm text-[#04222B] text-left focus:outline-none focus:border-[#1D8B94]"
+                                ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white text-left focus:outline-none focus:border-[#4FB8B4]"
+                                : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-sm text-[#04222B] text-left focus:outline-none focus:border-[#1D8B94]"
                             }
                           />
                         </div>
@@ -3503,37 +3737,30 @@ export default function FreelancerDashboardPage() {
                             تاریخ تولد (شمسی)
                           </label>
                           <DatePicker
-                            value={
-                              profileBirthDate
-                                ? new DateObject({
-                                    date: profileBirthDate,
-                                    format: "YYYY/MM/DD",
-                                    calendar: persian,
-                                    locale: persian_fa,
-                                  })
-                                : null
-                            }
+                            value={profileBirthDateObj}
                             onChange={(val) => {
                               if (!val || Array.isArray(val)) {
                                 setProfileBirthDate("");
+                                setProfileBirthDateObj(null);
                                 return;
                               }
-                              const formatted = val
-                                .format("YYYY/MM/DD")
-                                .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)));
+                              setProfileBirthDateObj(val);
+                              const formatted = toEnglishDigits(val.format("YYYY/MM/DD"));
                               setProfileBirthDate(formatted);
                             }}
                             calendar={persian}
                             locale={persian_fa}
                             maxDate={todayDate}
-                            calendarPosition="bottom-right"
+                            portal
+                            calendarPosition="bottom-center"
+                            className={isDark ? "soloportal-rmdp-dark" : ""}
                             format="YYYY/MM/DD"
                             placeholder="انتخاب تاریخ تولد"
                             containerClassName="w-full"
                             inputClass={
                               isDark
-                                ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4] text-right"
-                                : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94] text-right"
+                                ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4] text-right"
+                                : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94] text-right"
                             }
                           />
                         </div>
@@ -3549,8 +3776,8 @@ export default function FreelancerDashboardPage() {
                             value={profileEmail}
                             className={
                               isDark
-                                ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/10 text-xs sm:text-sm text-white/60 text-left cursor-not-allowed"
-                                : "w-full px-4 py-2.5 rounded-xl border bg-[#E2F4F0]/60 border-[#98D8D0]/50 text-xs sm:text-sm text-[#04222B]/65 text-left cursor-not-allowed"
+                                ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/10 text-base sm:text-sm text-white/60 text-left cursor-not-allowed"
+                                : "w-full px-4 py-2.5 rounded-xl border bg-[#E2F4F0]/60 border-[#98D8D0]/50 text-base sm:text-sm text-[#04222B]/65 text-left cursor-not-allowed"
                             }
                           />
                         </div>
@@ -3574,8 +3801,8 @@ export default function FreelancerDashboardPage() {
                             onChange={(e) => setProfileProvince(e.target.value)}
                             className={
                               isDark
-                                ? "w-full px-4 py-2.5 rounded-xl border bg-[#04222B] border-white/15 text-xs sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
-                                : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
+                                ? "w-full px-4 py-2.5 rounded-xl border bg-[#04222B] border-white/15 text-base sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
+                                : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
                             }
                           >
                             <option value="">انتخاب استان...</option>
@@ -3596,8 +3823,8 @@ export default function FreelancerDashboardPage() {
                             placeholder="مثلاً: تهران"
                             className={
                               isDark
-                                ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
-                                : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
+                                ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
+                                : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
                             }
                           />
                         </div>
@@ -3613,8 +3840,8 @@ export default function FreelancerDashboardPage() {
                             placeholder="مثلاً: کارشناسی ارشد مهندسی نرم‌افزار"
                             className={
                               isDark
-                                ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
-                                : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
+                                ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
+                                : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
                             }
                           />
                         </div>
@@ -3637,8 +3864,8 @@ export default function FreelancerDashboardPage() {
                             placeholder="مثلاً: 5"
                             className={
                               isDark
-                                ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs sm:text-sm text-white text-left focus:outline-none focus:border-[#4FB8B4]"
-                                : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs sm:text-sm text-[#04222B] text-left focus:outline-none focus:border-[#1D8B94]"
+                                ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white text-left focus:outline-none focus:border-[#4FB8B4]"
+                                : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-sm text-[#04222B] text-left focus:outline-none focus:border-[#1D8B94]"
                             }
                           />
                         </div>
@@ -3665,8 +3892,8 @@ export default function FreelancerDashboardPage() {
                           placeholder="مثلاً: مشاور تحصیلی و برنامه‌ریزی کنکور"
                           className={
                             isDark
-                              ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
-                              : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
+                              ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
+                              : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
                           }
                         />
                         <div className="flex flex-wrap gap-1.5 mt-2">
@@ -3688,7 +3915,7 @@ export default function FreelancerDashboardPage() {
                       </div>
 
                       <div>
-                        <div className="flex items-center justify-between mb-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                           <label className="block text-xs font-semibold">
                             درباره من / سوابق و معرفی تخصصی (حداقل ۲۰ و حداکثر ۱۵۰ کلمه)
                           </label>
@@ -3724,8 +3951,8 @@ export default function FreelancerDashboardPage() {
                           placeholder="سوابق، مدارک، حوزه‌های تخصصی و توضیحاتی که مراجعان قبل از رزرو بهتر است بدانند..."
                           className={
                             isDark
-                              ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
-                              : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
+                              ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
+                              : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
                           }
                         />
                         <p className="text-[11px] opacity-60 mt-1">
@@ -3865,8 +4092,8 @@ export default function FreelancerDashboardPage() {
                         <div
                           className={
                             isDark
-                              ? "pt-2 border-t border-white/10 flex items-center justify-between text-[11px] text-[#98D8D0]"
-                              : "pt-2 border-t border-[#98D8D0]/40 flex items-center justify-between text-[11px] text-[#1D8B94]"
+                              ? "pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#98D8D0]"
+                              : "pt-2 border-t border-[#98D8D0]/40 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#1D8B94]"
                           }
                         >
                           <span className="opacity-75">آدرس پورتال:</span>
@@ -3902,8 +4129,8 @@ export default function FreelancerDashboardPage() {
                             onChange={(e) => setCurrentPassword(e.target.value)}
                             className={
                               isDark
-                                ? "w-full px-3.5 py-2 rounded-xl border bg-white/5 border-white/15 text-xs text-white text-left focus:outline-none"
-                                : "w-full px-3.5 py-2 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs text-[#04222B] text-left focus:outline-none"
+                                ? "w-full px-3.5 py-2 rounded-xl border bg-white/5 border-white/15 text-base sm:text-xs text-white text-left focus:outline-none"
+                                : "w-full px-3.5 py-2 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-xs text-[#04222B] text-left focus:outline-none"
                             }
                           />
                         </div>
@@ -3916,8 +4143,8 @@ export default function FreelancerDashboardPage() {
                             onChange={(e) => setNewPassword(e.target.value)}
                             className={
                               isDark
-                                ? "w-full px-3.5 py-2 rounded-xl border bg-white/5 border-white/15 text-xs text-white text-left focus:outline-none"
-                                : "w-full px-3.5 py-2 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs text-[#04222B] text-left focus:outline-none"
+                                ? "w-full px-3.5 py-2 rounded-xl border bg-white/5 border-white/15 text-base sm:text-xs text-white text-left focus:outline-none"
+                                : "w-full px-3.5 py-2 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-xs text-[#04222B] text-left focus:outline-none"
                             }
                           />
                         </div>
@@ -3930,8 +4157,8 @@ export default function FreelancerDashboardPage() {
                             onChange={(e) => setConfirmPassword(e.target.value)}
                             className={
                               isDark
-                                ? "w-full px-3.5 py-2 rounded-xl border bg-white/5 border-white/15 text-xs text-white text-left focus:outline-none"
-                                : "w-full px-3.5 py-2 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs text-[#04222B] text-left focus:outline-none"
+                                ? "w-full px-3.5 py-2 rounded-xl border bg-white/5 border-white/15 text-base sm:text-xs text-white text-left focus:outline-none"
+                                : "w-full px-3.5 py-2 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-xs text-[#04222B] text-left focus:outline-none"
                             }
                           />
                         </div>
@@ -3965,15 +4192,21 @@ export default function FreelancerDashboardPage() {
       {/* مودال نمایش جزئیات رزرو */}
       {selectedBooking && (
         <div
-          onClick={() => setSelectedBooking(null)}
+          onClick={() => {
+            setSelectedBooking(null);
+            setModalError("");
+            setMeetingLinkMessage("");
+          }}
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
         >
           <div
+            role="dialog"
+            aria-modal="true"
             onClick={(e) => e.stopPropagation()}
             className={
               isDark
-                ? "max-w-md w-full p-6 rounded-3xl border bg-[#04222B] border-white/20 text-right space-y-4 shadow-2xl"
-                : "max-w-md w-full p-6 rounded-3xl border bg-white border-[#98D8D0] text-right space-y-4 shadow-2xl"
+                ? "max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border bg-[#04222B] border-white/20 text-right space-y-4 shadow-2xl"
+                : "max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border bg-white border-[#98D8D0] text-right space-y-4 shadow-2xl"
             }
           >
             <div
@@ -3992,7 +4225,11 @@ export default function FreelancerDashboardPage() {
               </h3>
               <button
                 type="button"
-                onClick={() => setSelectedBooking(null)}
+                onClick={() => {
+                  setSelectedBooking(null);
+                  setModalError("");
+                  setMeetingLinkMessage("");
+                }}
                 className={
                   isDark
                     ? "text-xs px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
@@ -4004,38 +4241,46 @@ export default function FreelancerDashboardPage() {
             </div>
 
             <div className="space-y-2.5 text-xs sm:text-sm">
-              <div className="flex justify-between">
-                <span className="opacity-70">نام مراجع:</span>
-                <strong>{selectedBooking.client_name}</strong>
+              <div className="flex justify-between gap-2">
+                <span className="opacity-70 shrink-0">نام مراجع:</span>
+                <strong className="min-w-0 break-words text-left">{selectedBooking.client_name}</strong>
               </div>
-              <div className="flex justify-between">
-                <span className="opacity-70">شماره تماس:</span>
-                <strong dir="ltr">{selectedBooking.client_phone}</strong>
+              <div className="flex justify-between gap-2">
+                <span className="opacity-70 shrink-0">شماره تماس:</span>
+                <strong dir="ltr" className="min-w-0 break-words text-left">{selectedBooking.client_phone}</strong>
               </div>
-              <div className="flex justify-between">
-                <span className="opacity-70">ایمیل:</span>
-                <strong dir="ltr">{selectedBooking.client_email}</strong>
+              <div className="flex justify-between gap-2">
+                <span className="opacity-70 shrink-0">ایمیل:</span>
+                <strong className="min-w-0 break-words text-left">
+                  <bdi dir="ltr">{selectedBooking.client_email}</bdi>
+                </strong>
               </div>
               {selectedBooking.client && (
                 <div className="flex justify-between gap-2">
-                  <span className="opacity-70">ثبت‌شده توسط اکانت:</span>
-                  <strong className="text-left">
-                    {selectedBooking.client.full_name} ({selectedBooking.client.email})
+                  <span className="opacity-70 shrink-0">ثبت‌شده توسط اکانت:</span>
+                  <strong className="min-w-0 break-words text-left">
+                    {selectedBooking.client.full_name} (<bdi dir="ltr">{selectedBooking.client.email}</bdi>)
                   </strong>
                 </div>
               )}
-              <div className="flex justify-between">
-                <span className="opacity-70">خدمت:</span>
-                <strong>{getServiceTitleById(selectedBooking.service_id, selectedBooking.service_title)}</strong>
+              <div className="flex justify-between gap-2">
+                <span className="opacity-70 shrink-0">خدمت:</span>
+                <strong className="min-w-0 break-words text-left">
+                  {getServiceTitleById(selectedBooking.service_id, selectedBooking.service_title)}
+                </strong>
               </div>
-              <div className="flex justify-between">
-                <span className="opacity-70">زمان جلسه:</span>
-                <strong>{formatDateTime(selectedBooking.start_time)}</strong>
+              <div className="flex justify-between gap-2">
+                <span className="opacity-70 shrink-0">زمان جلسه:</span>
+                <strong className="min-w-0 break-words text-left">{formatDateTime(selectedBooking.start_time)}</strong>
               </div>
-              <div className="flex justify-between">
-                <span className="opacity-70">وضعیت پرداخت:</span>
+              <div className="flex justify-between items-center gap-2">
+                <span className="opacity-70 shrink-0">وضعیت نوبت:</span>
+                <div className="min-w-0">{renderBookingStatusBadge(selectedBooking.status)}</div>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="opacity-70 shrink-0">وضعیت پرداخت:</span>
                 <strong
-                  className={
+                  className={`min-w-0 break-words text-left ${
                     selectedBooking.payment_status === "PAID" ||
                     selectedBooking.payment_status === "FREE"
                       ? isDark
@@ -4044,7 +4289,7 @@ export default function FreelancerDashboardPage() {
                       : isDark
                       ? "text-amber-400"
                       : "text-amber-700"
-                  }
+                  }`}
                 >
                   {selectedBooking.payment_status === "PAID"
                     ? "پرداخت‌شده ✓"
@@ -4059,8 +4304,8 @@ export default function FreelancerDashboardPage() {
                   <p
                     className={
                       isDark
-                        ? "p-3 rounded-xl bg-white/5 text-xs leading-relaxed"
-                        : "p-3 rounded-xl bg-[#E2F4F0] text-xs leading-relaxed"
+                        ? "p-3 rounded-xl bg-white/5 text-xs leading-relaxed break-words"
+                        : "p-3 rounded-xl bg-[#E2F4F0] text-xs leading-relaxed break-words"
                     }
                   >
                     {selectedBooking.notes}
@@ -4068,7 +4313,7 @@ export default function FreelancerDashboardPage() {
                 </div>
               )}
               <div className="pt-2 space-y-1.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="opacity-70">لینک جلسه آنلاین:</span>
                   {selectedBooking.meeting_link && (
                     <a
@@ -4077,8 +4322,8 @@ export default function FreelancerDashboardPage() {
                       rel="noreferrer"
                       className={
                         isDark
-                          ? "text-[11px] text-[#4FB8B4] font-bold hover:underline"
-                          : "text-[11px] text-[#1D8B94] font-bold hover:underline"
+                          ? "text-[11px] text-[#4FB8B4] font-bold hover:underline shrink-0"
+                          : "text-[11px] text-[#1D8B94] font-bold hover:underline shrink-0"
                       }
                     >
                       باز کردن لینک ↗
@@ -4090,12 +4335,16 @@ export default function FreelancerDashboardPage() {
                     type="url"
                     dir="ltr"
                     value={bookingMeetingLink}
-                    onChange={(e) => setBookingMeetingLink(e.target.value)}
+                    onChange={(e) => {
+                      setBookingMeetingLink(e.target.value);
+                      if (modalError) setModalError("");
+                      if (meetingLinkMessage) setMeetingLinkMessage("");
+                    }}
                     placeholder="https://meet.google.com/..."
                     className={
                       isDark
-                        ? "flex-1 px-3 py-2 rounded-xl border bg-white/5 border-white/15 text-xs text-white text-left focus:outline-none"
-                        : "flex-1 px-3 py-2 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs text-[#04222B] text-left focus:outline-none"
+                        ? "flex-1 min-w-0 px-3 py-2 rounded-xl border bg-white/5 border-white/15 text-base sm:text-xs text-white text-left focus:outline-none"
+                        : "flex-1 min-w-0 px-3 py-2 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-xs text-[#04222B] text-left focus:outline-none"
                     }
                   />
                   <button
@@ -4107,22 +4356,54 @@ export default function FreelancerDashboardPage() {
                     {isSavingMeetingLink ? "..." : "ذخیره لینک"}
                   </button>
                 </div>
+                {meetingLinkMessage && (
+                  <p
+                    className={
+                      isDark
+                        ? "text-xs font-medium px-3 py-2 rounded-xl border bg-emerald-500/15 border-emerald-400/30 text-emerald-300"
+                        : "text-xs font-medium px-3 py-2 rounded-xl border bg-emerald-50 border-emerald-300 text-emerald-800"
+                    }
+                  >
+                    {meetingLinkMessage}
+                  </p>
+                )}
+                {modalError && (
+                  <p
+                    className={
+                      isDark
+                        ? "text-xs font-medium px-3 py-2 rounded-xl border bg-rose-500/15 border-rose-400/30 text-rose-300"
+                        : "text-xs font-medium px-3 py-2 rounded-xl border bg-rose-50 border-rose-300 text-rose-700"
+                    }
+                  >
+                    {modalError}
+                  </p>
+                )}
               </div>
             </div>
 
-            <div className="pt-3 flex items-center justify-end gap-2">
+            <div className="pt-3 flex flex-wrap items-center justify-end gap-2">
               {selectedBooking.status === "confirmed" && (
                 <button
                   type="button"
-                  onClick={() => setBookingToCancel({ booking: selectedBooking, mode: "host" })}
+                  onClick={() => {
+                    const target = selectedBooking;
+                    setSelectedBooking(null);
+                    setModalError("");
+                    setMeetingLinkMessage("");
+                    setBookingToCancel({ booking: target, mode: "host" });
+                  }}
                   className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-500 text-white cursor-pointer"
                 >
-                  لغو این رزرو
+                  درخواست لغو رزرو
                 </button>
               )}
               <button
                 type="button"
-                onClick={() => setSelectedBooking(null)}
+                onClick={() => {
+                  setSelectedBooking(null);
+                  setModalError("");
+                  setMeetingLinkMessage("");
+                }}
                 className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#1D8B94] text-white cursor-pointer"
               >
                 بستن
@@ -4135,15 +4416,22 @@ export default function FreelancerDashboardPage() {
       {/* مودال تایید لغو نوبت */}
       {bookingToCancel && (
         <div
-          onClick={() => !isCancellingBooking && setBookingToCancel(null)}
+          onClick={() => {
+            if (!isCancellingBooking) {
+              setBookingToCancel(null);
+              setModalError("");
+            }
+          }}
           className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
         >
           <div
+            role="dialog"
+            aria-modal="true"
             onClick={(e) => e.stopPropagation()}
             className={
               isDark
-                ? "max-w-md w-full p-6 rounded-3xl border bg-[#04222B] border-white/20 space-y-4 shadow-2xl text-right"
-                : "max-w-md w-full p-6 rounded-3xl border bg-white border-[#98D8D0] space-y-4 shadow-2xl text-right"
+                ? "max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border bg-[#04222B] border-white/20 space-y-4 shadow-2xl text-right"
+                : "max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border bg-white border-[#98D8D0] space-y-4 shadow-2xl text-right"
             }
           >
             <div className="flex items-center gap-3">
@@ -4173,29 +4461,29 @@ export default function FreelancerDashboardPage() {
                   : "p-3.5 rounded-2xl bg-[#F2F8F6] border border-[#98D8D0]/40 text-xs space-y-1.5"
               }
             >
-              <div className="flex justify-between">
-                <span className="opacity-70">خدمت:</span>
-                <strong>
+              <div className="flex justify-between gap-2">
+                <span className="opacity-70 shrink-0">خدمت:</span>
+                <strong className="min-w-0 break-words text-left">
                   {getServiceTitleById(
                     bookingToCancel.booking.service_id,
                     bookingToCancel.booking.service_title
                   )}
                 </strong>
               </div>
-              <div className="flex justify-between">
-                <span className="opacity-70">زمان جلسه:</span>
-                <strong>{formatDateTime(bookingToCancel.booking.start_time)}</strong>
+              <div className="flex justify-between gap-2">
+                <span className="opacity-70 shrink-0">زمان جلسه:</span>
+                <strong className="min-w-0 break-words text-left">{formatDateTime(bookingToCancel.booking.start_time)}</strong>
               </div>
               {bookingToCancel.mode === "client" && bookingToCancel.booking.host_name && (
-                <div className="flex justify-between">
-                  <span className="opacity-70">مشاور:</span>
-                  <strong>{bookingToCancel.booking.host_name}</strong>
+                <div className="flex justify-between gap-2">
+                  <span className="opacity-70 shrink-0">مشاور:</span>
+                  <strong className="min-w-0 break-words text-left">{bookingToCancel.booking.host_name}</strong>
                 </div>
               )}
               {bookingToCancel.mode === "host" && (
-                <div className="flex justify-between">
-                  <span className="opacity-70">مراجع:</span>
-                  <strong>{bookingToCancel.booking.client_name}</strong>
+                <div className="flex justify-between gap-2">
+                  <span className="opacity-70 shrink-0">مراجع:</span>
+                  <strong className="min-w-0 break-words text-left">{bookingToCancel.booking.client_name}</strong>
                 </div>
               )}
             </div>
@@ -4204,11 +4492,26 @@ export default function FreelancerDashboardPage() {
               با ثبت درخواست لغو، وضعیت نوبت به «در انتظار تایید لغو» تغییر می‌کند و تا زمان تایید طرف مقابل، بازه زمانی آزاد نمی‌شود. تا قبل از تایید، امکان «انصراف از لغو» خواهید داشت.
             </p>
 
+            {modalError && (
+              <p
+                className={
+                  isDark
+                    ? "text-xs font-medium px-3 py-2 rounded-xl border bg-rose-500/15 border-rose-400/30 text-rose-300"
+                    : "text-xs font-medium px-3 py-2 rounded-xl border bg-rose-50 border-rose-300 text-rose-700"
+                }
+              >
+                {modalError}
+              </p>
+            )}
+
             <div className="pt-2 flex items-center justify-end gap-2.5">
               <button
                 type="button"
                 disabled={isCancellingBooking}
-                onClick={() => setBookingToCancel(null)}
+                onClick={() => {
+                  setBookingToCancel(null);
+                  setModalError("");
+                }}
                 className={
                   isDark
                     ? "px-4 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/15 text-[#E2F4F0] cursor-pointer transition"
@@ -4233,15 +4536,22 @@ export default function FreelancerDashboardPage() {
       {/* مودال تایید حذف خدمت یا بازه زمانی */}
       {itemToDelete && (
         <div
-          onClick={() => !isDeletingItem && setItemToDelete(null)}
+          onClick={() => {
+            if (!isDeletingItem) {
+              setItemToDelete(null);
+              setModalError("");
+            }
+          }}
           className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
         >
           <div
+            role="dialog"
+            aria-modal="true"
             onClick={(e) => e.stopPropagation()}
             className={
               isDark
-                ? "max-w-md w-full p-6 rounded-3xl border bg-[#04222B] border-white/20 space-y-4 shadow-2xl text-right"
-                : "max-w-md w-full p-6 rounded-3xl border bg-white border-[#98D8D0] space-y-4 shadow-2xl text-right"
+                ? "max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border bg-[#04222B] border-white/20 space-y-4 shadow-2xl text-right"
+                : "max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border bg-white border-[#98D8D0] space-y-4 shadow-2xl text-right"
             }
           >
             <div className="flex items-center gap-3">
@@ -4277,13 +4587,13 @@ export default function FreelancerDashboardPage() {
             >
               {itemToDelete.type === "service" ? (
                 <>
-                  <div className="flex justify-between">
-                    <span className="opacity-70">عنوان خدمت:</span>
-                    <strong>{itemToDelete.service.title}</strong>
+                  <div className="flex justify-between gap-2">
+                    <span className="opacity-70 shrink-0">عنوان خدمت:</span>
+                    <strong className="min-w-0 break-words text-left">{itemToDelete.service.title}</strong>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="opacity-70">مدت و تعرفه:</span>
-                    <strong>
+                  <div className="flex justify-between gap-2">
+                    <span className="opacity-70 shrink-0">مدت و تعرفه:</span>
+                    <strong className="min-w-0 break-words text-left">
                       {formatPersianNumber(itemToDelete.service.duration_minutes)} دقیقه •{" "}
                       {formatPrice(itemToDelete.service.price)}
                     </strong>
@@ -4291,28 +4601,43 @@ export default function FreelancerDashboardPage() {
                 </>
               ) : (
                 <>
-                  <div className="flex justify-between">
-                    <span className="opacity-70">خدمت:</span>
-                    <strong>
+                  <div className="flex justify-between gap-2">
+                    <span className="opacity-70 shrink-0">خدمت:</span>
+                    <strong className="min-w-0 break-words text-left">
                       {getServiceTitleById(
                         itemToDelete.slot.service_id,
                         itemToDelete.slot.service?.title
                       )}
                     </strong>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="opacity-70">زمان:</span>
-                    <strong>{formatDateTime(itemToDelete.slot.start_time)}</strong>
+                  <div className="flex justify-between gap-2">
+                    <span className="opacity-70 shrink-0">زمان:</span>
+                    <strong className="min-w-0 break-words text-left">{formatDateTime(itemToDelete.slot.start_time)}</strong>
                   </div>
                 </>
               )}
             </div>
 
+            {modalError && (
+              <p
+                className={
+                  isDark
+                    ? "text-xs font-medium px-3 py-2 rounded-xl border bg-rose-500/15 border-rose-400/30 text-rose-300"
+                    : "text-xs font-medium px-3 py-2 rounded-xl border bg-rose-50 border-rose-300 text-rose-700"
+                }
+              >
+                {modalError}
+              </p>
+            )}
+
             <div className="pt-2 flex items-center justify-end gap-2.5">
               <button
                 type="button"
                 disabled={isDeletingItem}
-                onClick={() => setItemToDelete(null)}
+                onClick={() => {
+                  setItemToDelete(null);
+                  setModalError("");
+                }}
                 className={
                   isDark
                     ? "px-4 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/15 text-[#E2F4F0] cursor-pointer transition"
@@ -4334,19 +4659,146 @@ export default function FreelancerDashboardPage() {
         </div>
       )}
 
+      {/* مودال تایید حذف نوبت از تاریخچه */}
+      {historyToDelete && (
+        <div
+          onClick={() => {
+            if (!isDeletingHistory) {
+              setHistoryToDelete(null);
+              setModalError("");
+            }
+          }}
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className={
+              isDark
+                ? "max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border bg-[#04222B] border-white/20 space-y-4 shadow-2xl text-right"
+                : "max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border bg-white border-[#98D8D0] space-y-4 shadow-2xl text-right"
+            }
+          >
+            <div className="flex items-center gap-3">
+              <div
+                className={
+                  isDark
+                    ? "w-10 h-10 rounded-2xl bg-rose-500/15 text-rose-400 flex items-center justify-center shrink-0"
+                    : "w-10 h-10 rounded-2xl bg-rose-500/10 text-rose-600 flex items-center justify-center shrink-0"
+                }
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+                </svg>
+              </div>
+              <div>
+                <h3 className={isDark ? "text-base font-bold text-rose-400" : "text-base font-bold text-rose-700"}>
+                  حذف نوبت از تاریخچه
+                </h3>
+                <p className="text-xs opacity-75">آیا از حذف این نوبت از تاریخچه اطمینان دارید؟</p>
+              </div>
+            </div>
+
+            <div
+              className={
+                isDark
+                  ? "p-3.5 rounded-2xl bg-white/5 border border-white/10 text-xs space-y-1.5"
+                  : "p-3.5 rounded-2xl bg-[#F2F8F6] border border-[#98D8D0]/40 text-xs space-y-1.5"
+              }
+            >
+              <div className="flex justify-between gap-2">
+                <span className="opacity-70 shrink-0">خدمت:</span>
+                <strong className="min-w-0 break-words text-left">
+                  {getServiceTitleById(
+                    historyToDelete.booking.service_id,
+                    historyToDelete.booking.service_title
+                  )}
+                </strong>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="opacity-70 shrink-0">زمان جلسه:</span>
+                <strong className="min-w-0 break-words text-left">{formatDateTime(historyToDelete.booking.start_time)}</strong>
+              </div>
+              {historyToDelete.mode === "client" && historyToDelete.booking.host_name && (
+                <div className="flex justify-between gap-2">
+                  <span className="opacity-70 shrink-0">مشاور:</span>
+                  <strong className="min-w-0 break-words text-left">{historyToDelete.booking.host_name}</strong>
+                </div>
+              )}
+              {historyToDelete.mode === "host" && (
+                <div className="flex justify-between gap-2">
+                  <span className="opacity-70 shrink-0">مراجع:</span>
+                  <strong className="min-w-0 break-words text-left">{historyToDelete.booking.client_name}</strong>
+                </div>
+              )}
+            </div>
+
+            <p className="text-[11px] opacity-75 leading-relaxed">
+              این نوبت تنها از تاریخچه نمایش داده‌شده در پنل شما حذف می‌شود.
+            </p>
+
+            {modalError && (
+              <p
+                className={
+                  isDark
+                    ? "text-xs font-medium px-3 py-2 rounded-xl border bg-rose-500/15 border-rose-400/30 text-rose-300"
+                    : "text-xs font-medium px-3 py-2 rounded-xl border bg-rose-50 border-rose-300 text-rose-700"
+                }
+              >
+                {modalError}
+              </p>
+            )}
+
+            <div className="pt-2 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={isDeletingHistory}
+                onClick={() => {
+                  setHistoryToDelete(null);
+                  setModalError("");
+                }}
+                className={
+                  isDark
+                    ? "px-4 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/15 text-[#E2F4F0] cursor-pointer transition"
+                    : "px-4 py-2 rounded-xl text-xs font-semibold bg-[#E2F4F0] hover:bg-[#98D8D0]/40 text-[#04222B] cursor-pointer transition"
+                }
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingHistory}
+                onClick={handleConfirmDeleteHistory}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-500 hover:bg-rose-600 disabled:opacity-60 text-white cursor-pointer transition"
+              >
+                {isDeletingHistory ? "در حال حذف..." : "بله، حذف شود"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* مودال ثبت امتیاز و نظر */}
       {bookingToReview && (
         <div
-          onClick={() => !isSubmittingReview && setBookingToReview(null)}
+          onClick={() => {
+            if (!isSubmittingReview) {
+              setBookingToReview(null);
+              setModalError("");
+            }
+          }}
           className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
         >
           <form
+            role="dialog"
+            aria-modal="true"
             onSubmit={handleSubmitReview}
             onClick={(e) => e.stopPropagation()}
             className={
               isDark
-                ? "max-w-md w-full p-6 rounded-3xl border bg-[#04222B] border-white/20 space-y-4 shadow-2xl text-right"
-                : "max-w-md w-full p-6 rounded-3xl border bg-white border-[#98D8D0] space-y-4 shadow-2xl text-right"
+                ? "max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border bg-[#04222B] border-white/20 space-y-4 shadow-2xl text-right"
+                : "max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border bg-white border-[#98D8D0] space-y-4 shadow-2xl text-right"
             }
           >
             <div>
@@ -4393,17 +4845,32 @@ export default function FreelancerDashboardPage() {
                 placeholder="کیفیت جلسه و راهنمایی مشاور چطور بود؟"
                 className={
                   isDark
-                    ? "w-full px-3.5 py-2.5 rounded-xl border bg-white/5 border-white/15 text-xs text-white focus:outline-none"
-                    : "w-full px-3.5 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-xs text-[#04222B] focus:outline-none"
+                    ? "w-full px-3.5 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-xs text-white focus:outline-none"
+                    : "w-full px-3.5 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-xs text-[#04222B] focus:outline-none"
                 }
               />
             </div>
+
+            {modalError && (
+              <p
+                className={
+                  isDark
+                    ? "text-xs font-medium px-3 py-2 rounded-xl border bg-rose-500/15 border-rose-400/30 text-rose-300"
+                    : "text-xs font-medium px-3 py-2 rounded-xl border bg-rose-50 border-rose-300 text-rose-700"
+                }
+              >
+                {modalError}
+              </p>
+            )}
 
             <div className="flex items-center justify-end gap-2.5">
               <button
                 type="button"
                 disabled={isSubmittingReview}
-                onClick={() => setBookingToReview(null)}
+                onClick={() => {
+                  setBookingToReview(null);
+                  setModalError("");
+                }}
                 className={
                   isDark
                     ? "px-4 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/15 text-[#E2F4F0] cursor-pointer transition"

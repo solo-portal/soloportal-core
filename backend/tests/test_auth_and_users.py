@@ -104,7 +104,7 @@ def test_search_users_directory(client, two_users):
     host_slug = two_users["host"]["slug"]
     svc = client.post(
         f"/api/v1/users/{host_slug}/services",
-        json={"title": "مشاوره", "duration_minutes": 30, "price": 100000},
+        json={"title": "مشاوره معماری ابر", "duration_minutes": 30, "price": 100000},
         headers=two_users["host_headers"],
     )
     assert svc.status_code == 201
@@ -118,6 +118,11 @@ def test_search_users_directory(client, two_users):
         headers=two_users["host_headers"],
     )
     assert slot.status_code == 201
+
+    # جستجو بر اساس عنوان خدمت فعال نیز باید متخصص را برگرداند
+    q_service = client.get("/api/v1/users?q=معماری ابر")
+    assert q_service.status_code == 200
+    assert any(item["slug"] == host_slug for item in q_service.json())
 
     q_after = client.get(f"/api/v1/users?q={two_users['host']['slug']}")
     assert q_after.status_code == 200

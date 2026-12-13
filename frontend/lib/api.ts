@@ -31,6 +31,20 @@ const ERROR_TRANSLATIONS: Record<string, string> = {
   "Cancellation request is already pending approval.": "درخواست لغو این نوبت قبلاً ثبت شده و در انتظار تایید است.",
   "Slug must contain only lowercase English letters, numbers, and hyphens.": "اسلاگ فقط باید شامل حروف انگلیسی، عدد و خط تیره (-) باشد.",
   "Not enough permissions": "شما دسترسی لازم برای انجام این عملیات را ندارید.",
+  "end_date must be on or after start_date": "تاریخ پایان باید برابر یا بعد از تاریخ شروع باشد.",
+  "Date range cannot exceed 60 days": "بازه انتخابی نمی‌تواند بیشتر از ۶۰ روز باشد.",
+  "daily_end_time must be after daily_start_time": "ساعت پایان کار روزانه باید بعد از ساعت شروع باشد.",
+  "end_time must be after start_time": "ساعت پایان باید بعد از ساعت شروع باشد.",
+  "weekdays must be integers between 0 (Mon) and 6 (Sun)": "روزهای هفته انتخاب‌شده معتبر نیستند.",
+  "Booking not found.": "نوبت مورد نظر یافت نشد.",
+  "No pending cancellation request found for this booking.": "درخواست لغو فعالی برای این نوبت وجود ندارد.",
+  "No pending cancellation request to withdraw.": "درخواست لغوی برای انصراف وجود ندارد.",
+  "Booking is already paid or free.": "این نوبت قبلاً پرداخت شده یا رایگان است.",
+  "Only pending unpaid bookings can be aborted at checkout.": "فقط نوبت‌های در انتظار پرداخت قابل انصراف از درگاه هستند.",
+  "Inactive user account.": "حساب کاربری غیرفعال است.",
+  "User with this email or slug already exists.": "حساب کاربری با این ایمیل یا اسلاگ قبلاً ثبت شده است.",
+  "Time slot not found.": "بازه زمانی مورد نظر یافت نشد.",
+  "Service not found.": "خدمت مورد نظر یافت نشد.",
 };
 
 function localizeErrorMessage(raw: string): string {
@@ -55,6 +69,12 @@ function localizeErrorMessage(raw: string): string {
     return match
       ? `متن واردشده نمی‌تواند بیشتر از ${Number(match[1]).toLocaleString("fa-IR")} کاراکتر باشد.`
       : "طول مقدار واردشده بیشتر از حد مجاز است.";
+  }
+  if (cleaned.includes("Input should be less than or equal to")) {
+    return "مقدار واردشده بیشتر از سقف مجاز است.";
+  }
+  if (cleaned.includes("Input should be greater than or equal to")) {
+    return "مقدار واردشده کمتر از حد مجاز است.";
   }
   if (cleaned.includes("valid email address")) {
     return "فرمت نشانی ایمیل واردشده معتبر نیست.";
@@ -106,7 +126,10 @@ export async function apiRequest<T>(
     try {
       const errData = await response.json();
       if (response.status === 409) {
-        errorDetail = "این بازه هم‌اکنون رزرو شده است.";
+        errorDetail =
+          typeof errData.detail === "string" && errData.detail.trim()
+            ? localizeErrorMessage(errData.detail)
+            : "این بازه هم‌اکنون رزرو شده است.";
       } else if (typeof errData.detail === "string") {
         errorDetail = localizeErrorMessage(errData.detail);
       } else if (Array.isArray(errData.detail) && errData.detail[0]?.msg) {

@@ -14,6 +14,14 @@ def test_service_crud_and_permissions(client, two_users):
     )
     assert forbidden.status_code == 403
 
+    # تعرفه بیش از سقف مجاز -> 422
+    too_high_price = client.post(
+        f"/api/v1/users/{slug}/services",
+        json={"title": "بیش از سقف", "duration_minutes": 30, "price": 2_500_000_000},
+        headers=host_h,
+    )
+    assert too_high_price.status_code == 422
+
     # ایجاد سرویس توسط خود فریلنسر
     created = client.post(
         f"/api/v1/users/{slug}/services",

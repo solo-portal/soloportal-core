@@ -77,4 +77,5 @@ class TimeSlotBulkCreate(BaseModel):
 class TimeSlotBulkResult(BaseModel):
     created_count: int
     skipped_overlap_count: int
+    skipped_past_count: int = 0
     slots: list[TimeSlotRead]
