@@ -2,12 +2,12 @@ import { Suspense } from "react";
 import BookingClient from "./BookingClient";
 
 export function generateStaticParams() {
-  return [{ slug: "shaghayegh" }];
+  return [{ slug: "demo" }];
 }
 
 export default function BookingSlugPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#04222B]" />}>
+    <Suspense fallback={<div className="min-h-screen bg-transparent" />}>
       <BookingClient />
     </Suspense>
   );

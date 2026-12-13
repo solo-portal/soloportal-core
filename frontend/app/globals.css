@@ -27,3 +27,47 @@ body {
 html {
   scroll-behavior: smooth;
 }
+
+.dark-color-scheme {
+  color-scheme: dark;
+}
+.light-color-scheme {
+  color-scheme: light;
+}
+
+.soloportal-rmdp-dark.rmdp-wrapper,
+.soloportal-rmdp-dark .rmdp-month-picker,
+.soloportal-rmdp-dark .rmdp-year-picker {
+  background-color: #04222b;
+  border: 1px solid rgba(152, 216, 208, 0.25);
+  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.45);
+  color: #e2f4f0;
+}
+.soloportal-rmdp-dark .rmdp-header-values,
+.soloportal-rmdp-dark .rmdp-day {
+  color: #e2f4f0;
+}
+.soloportal-rmdp-dark .rmdp-week-day {
+  color: #98d8d0;
+}
+.soloportal-rmdp-dark .rmdp-arrow {
+  border-color: #98d8d0;
+}
+.soloportal-rmdp-dark .rmdp-arrow-container:hover {
+  background-color: #1d8b94;
+}
+.soloportal-rmdp-dark .rmdp-day:not(.rmdp-disabled):not(.rmdp-day-hidden) span:hover {
+  background-color: rgba(29, 139, 148, 0.35);
+  color: #ffffff;
+}
+.soloportal-rmdp-dark .rmdp-day.rmdp-selected span:not(.highlight) {
+  background-color: #1d8b94;
+  color: #ffffff;
+}
+.soloportal-rmdp-dark .rmdp-day.rmdp-today span {
+  background-color: rgba(79, 184, 180, 0.25);
+  color: #98d8d0;
+}
+.soloportal-rmdp-dark .rmdp-day.rmdp-disabled {
+  color: rgba(226, 244, 240, 0.28);
+}

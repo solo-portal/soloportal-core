@@ -48,17 +48,28 @@ def test_booking_auth_conflict_and_soft_cancel_history(client, two_users):
     unauth = client.post("/api/v1/bookings", json=payload)
     assert unauth.status_code in (401, 403)
 
+    # ۱.5 شماره موبایل نامعتبر رد می‌شود -> 422 و ارقام فارسی نرمالایز می‌شوند
+    bad_phone = client.post(
+        "/api/v1/bookings",
+        json={**payload, "client_phone": "12345"},
+        headers=client_h,
+    )
+    assert bad_phone.status_code == 422
+
     # ۲. خود فریلنسر نمی‌تواند اسلات خودش را رزرو کند
     self_book = client.post("/api/v1/bookings", json=payload, headers=host_h)
     assert self_book.status_code == 400
 
-    # ۳. رزرو موفق توسط مراجع احراز هویت شده
-    b1 = client.post("/api/v1/bookings", json=payload, headers=client_h)
+    # ۳. رزرو موفق توسط مراجع احراز هویت شده (با تبدیل خودکار ارقام فارسی شماره موبایل)
+    persian_payload = {**payload, "client_phone": "۰۹۱۲۳۴۵۶۷۸۹"}
+    b1 = client.post("/api/v1/bookings", json=persian_payload, headers=client_h)
     assert b1.status_code == 201
     b1_id = b1.json()["id"]
+    assert b1.json()["client_phone"] == "09123456789"
     assert b1.json()["status"] == "CONFIRMED"
     assert b1.json()["payment_status"] == "PENDING"
-    assert b1.json()["meeting_link"] == "https://meet.google.com/abc-defg-hij"
+    # تا قبل از پرداخت، لینک جلسه محرمانه می‌ماند
+    assert b1.json()["meeting_link"] is None
 
     # تا قبل از پرداخت، درآمد واقعی صفر است
     pre_pay_stats = client.get("/api/v1/bookings/host/stats", headers=host_h).json()
@@ -69,6 +80,7 @@ def test_booking_auth_conflict_and_soft_cancel_history(client, two_users):
     assert paid.status_code == 200
     assert paid.json()["payment_status"] == "PAID"
     assert paid.json()["amount_paid"] == 800000
+    assert paid.json()["meeting_link"] == "https://meet.google.com/abc-defg-hij"
 
     # ویرایش لینک جلسه توسط میزبان
     patched_link = client.patch(
@@ -247,7 +259,7 @@ def test_unauthorized_third_party_and_pay_cancel(client, two_users, stranger_use
     assert abort_pay.status_code == 200
     assert abort_pay.json()["status"] == "CANCELLED"
 
-    # اسلات آزاد شده و مراجع می‌تواند دوباره آن را رزرو کند
+    # رزرو مجدد (پرداخت‌نشده) -> لینک جلسه قبل از پرداخت افشا نمی‌شود و ثبت امتیاز هم رد می‌شود
     rebook = client.post(
         "/api/v1/bookings",
         json={
@@ -261,6 +273,24 @@ def test_unauthorized_third_party_and_pay_cancel(client, two_users, stranger_use
     )
     assert rebook.status_code == 201
     rebook_id = rebook.json()["id"]
+    assert rebook.json()["meeting_link"] is None
+
+    # حذف خدمتی که رزرو فعال دارد باید با 400 رد شود
+    del_srv = client.delete(f"/api/v1/users/{slug}/services/{srv['id']}", headers=host_h)
+    assert del_srv.status_code == 400
+
+    # ثبت نظر روی رزرو پرداخت‌نشده باید با 400 رد شود
+    unpaid_rev = client.post(
+        f"/api/v1/bookings/{rebook_id}/review",
+        json={"rating": 5, "comment": "زودهنگام"},
+        headers=client_h,
+    )
+    assert unpaid_rev.status_code == 400
+
+    # پس از پرداخت موفق، ثبت نظر برای مراجع مجاز و برای شخص ثالث ممنوع است
+    paid_rebook = client.post(f"/api/v1/bookings/{rebook_id}/pay", headers=client_h)
+    assert paid_rebook.status_code == 200
+    assert paid_rebook.json()["payment_status"] == "PAID"
 
     # ثبت امتیاز و نظر برای رزرو و بررسی جلوگیری از ثبت نظر تکراری یا توسط شخص ثالث
     assert (

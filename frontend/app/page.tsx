@@ -19,6 +19,7 @@ interface FeaturedSpecialist {
   headline?: string | null;
   bio?: string | null;
   avatar_url?: string | null;
+  available_slots_count?: number;
 }
 
 const SERVICES: ServiceItem[] = [
@@ -98,7 +99,7 @@ export default function HomePage() {
 
   useEffect(() => {
     const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8001";
-    fetch(`${apiBase}/api/v1/users`)
+    fetch(`${apiBase}/api/v1/users`, { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => {
         if (Array.isArray(data)) {
@@ -145,6 +146,8 @@ export default function HomePage() {
   const [customTimesList, setCustomTimesList] = useState<string[]>([]);
   const [bookingSuccess, setBookingSuccess] = useState<boolean>(false);
 
+  const avatarObjectUrlRef = useRef<string | null>(null);
+
   const toggleTheme = () => {
     const newTheme = !isDark;
     setIsDark(newTheme);
@@ -163,13 +166,30 @@ export default function HomePage() {
 
   const toPersianDigits = (str: string) =>
     str.replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
+  const toEnglishDigits = (str: string) =>
+    str
+      .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+      .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+
+  useEffect(() => {
+    return () => {
+      if (avatarObjectUrlRef.current) {
+        URL.revokeObjectURL(avatarObjectUrlRef.current);
+      }
+    };
+  }, []);
 
   const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      if (avatarObjectUrlRef.current) {
+        URL.revokeObjectURL(avatarObjectUrlRef.current);
+      }
       const url = URL.createObjectURL(file);
+      avatarObjectUrlRef.current = url;
       setAvatarUrl(url);
     }
+    e.target.value = "";
   };
 
   const handleSelectService = (service: ServiceItem) => {
@@ -189,7 +209,7 @@ export default function HomePage() {
   };
 
   if (!isMounted) {
-    return <div className="min-h-screen bg-[#04222B]" />;
+    return <div className="min-h-screen bg-transparent" />;
   }
 
   return (
@@ -197,16 +217,25 @@ export default function HomePage() {
       dir="rtl"
       className={
         isDark
-          ? "min-h-screen bg-gradient-to-br from-[#04222B] via-[#0A3D4A] to-[#10606F] text-[#E2F4F0] font-sans relative overflow-x-hidden"
-          : "min-h-screen bg-gradient-to-br from-[#E2F4F0] via-[#F2F8F6] to-[#98D8D0]/30 text-[#04222B] font-sans relative overflow-x-hidden"
+          ? "min-h-screen bg-gradient-to-br from-[#04222B] via-[#0A3D4A] to-[#10606F] text-[#E2F4F0] font-sans relative overflow-x-clip dark-color-scheme"
+          : "min-h-screen bg-gradient-to-br from-[#E2F4F0] via-[#F2F8F6] to-[#98D8D0]/30 text-[#04222B] font-sans relative overflow-x-clip light-color-scheme"
       }
     >
-      {/* هاله‌های نوری پس‌زمینه */}
+      {/* هاله‌های نوری و شبکه نقطه‌ای ظریف پس‌زمینه */}
+      <div
+        className="absolute inset-0 pointer-events-none opacity-30"
+        style={{
+          backgroundImage: isDark
+            ? "radial-gradient(rgba(152, 216, 208, 0.14) 1px, transparent 1px)"
+            : "radial-gradient(rgba(29, 139, 148, 0.12) 1px, transparent 1px)",
+          backgroundSize: "28px 28px",
+        }}
+      ></div>
       <div
         className={
           isDark
-            ? "absolute top-20 right-1/4 w-96 h-96 rounded-full blur-3xl pointer-events-none bg-[#1D8B94]/25"
-            : "absolute top-20 right-1/4 w-96 h-96 rounded-full blur-3xl pointer-events-none bg-[#98D8D0]/35"
+            ? "absolute -top-10 right-1/4 w-[28rem] h-[28rem] rounded-full blur-3xl pointer-events-none bg-[#1D8B94]/30"
+            : "absolute -top-10 right-1/4 w-[28rem] h-[28rem] rounded-full blur-3xl pointer-events-none bg-[#98D8D0]/40"
         }
       ></div>
       <div className="absolute bottom-10 left-1/4 w-96 h-96 rounded-full blur-3xl pointer-events-none bg-[#4FB8B4]/15"></div>
@@ -219,7 +248,7 @@ export default function HomePage() {
             : "w-full border-b backdrop-blur-md sticky top-0 z-50 border-white/60 bg-white/80 shadow-sm"
         }
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
+        <div className="w-full max-w-[1600px] mx-auto px-4 sm:px-8 lg:px-12 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-8">
             <a href="#" className="flex items-center gap-3 shrink-0">
               <div
@@ -241,22 +270,9 @@ export default function HomePage() {
                 سولو<span className={isDark ? "text-[#98D8D0]" : "text-[#1D8B94]"}>پورتال</span>
               </span>
             </a>
-
-            <nav
-              className={
-                isDark
-                  ? "hidden xl:flex items-center gap-6 text-sm font-medium text-[#98D8D0]/90 whitespace-nowrap"
-                  : "hidden xl:flex items-center gap-6 text-sm font-medium text-[#0A3D4A]/90 whitespace-nowrap"
-              }
-            >
-              <a href="/book" className="hover:opacity-75 transition">لیست متخصصان</a>
-              <a href="#how-it-works" className="hover:opacity-75 transition">نحوه کارکرد</a>
-              <a href="#demo-preview" className="hover:opacity-75 transition">پیش‌نمایش زنده</a>
-              <a href="#features" className="hover:opacity-75 transition">امکانات پلتفرم</a>
-            </nav>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3">
             <button
               type="button"
               onClick={toggleTheme}
@@ -292,7 +308,7 @@ export default function HomePage() {
                 </a>
                 <a
                   href="/dashboard"
-                  className="text-xs sm:text-sm font-bold px-4 py-2.5 rounded-2xl bg-[#1D8B94] hover:bg-[#4FB8B4] text-white shadow-md whitespace-nowrap transition"
+                  className="text-xs sm:text-sm font-bold px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-2xl bg-[#1D8B94] hover:bg-[#4FB8B4] text-white shadow-md whitespace-nowrap max-w-[155px] sm:max-w-[220px] truncate transition"
                 >
                   پنل {authUser.fullName}
                 </a>
@@ -333,7 +349,7 @@ export default function HomePage() {
       </header>
 
       {/* بخش هیرو وسط‌چین */}
-      <section className="max-w-5xl mx-auto px-6 pt-14 pb-10 text-center relative z-10 space-y-6">
+      <section className="max-w-5xl mx-auto px-6 pt-16 sm:pt-20 pb-14 text-center relative z-10 space-y-7">
         <div
           className={
             isDark
@@ -348,12 +364,12 @@ export default function HomePage() {
         <h1
           className={
             isDark
-              ? "text-3xl sm:text-5xl lg:text-[52px] font-extrabold leading-tight tracking-tight text-white"
-              : "text-3xl sm:text-5xl lg:text-[52px] font-extrabold leading-tight tracking-tight text-[#04222B]"
+              ? "text-3xl sm:text-5xl lg:text-[52px] font-extrabold leading-[1.25] tracking-tight text-white"
+              : "text-3xl sm:text-5xl lg:text-[52px] font-extrabold leading-[1.25] tracking-tight text-[#04222B]"
           }
         >
-          جلسات کاری خود را بدون پیام‌های رفت‌وبرگشتی، <br />
-          <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#4FB8B4] via-[#98D8D0] to-[#1D8B94]">
+          جلسات کاری خود را بدون پیام‌های اضافی، <br className="hidden sm:inline" />
+          <span className="text-transparent bg-clip-text bg-gradient-to-l from-[#98D8D0] via-[#4FB8B4] to-[#1D8B94]">
             هوشمند و خودکار تنظیم کنید
           </span>
         </h1>
@@ -397,8 +413,8 @@ export default function HomePage() {
                 placeholder="جستجوی نام مشاور، تخصص یا عنوان جلسه (مثلاً: مشاوره محصول)..."
                 className={
                   isDark
-                    ? "w-full bg-transparent text-sm text-white placeholder:text-[#E2F4F0]/50 focus:outline-none"
-                    : "w-full bg-transparent text-sm text-[#04222B] placeholder:text-[#0A3D4A]/50 focus:outline-none"
+                    ? "w-full bg-transparent text-base sm:text-sm text-white placeholder:text-[#E2F4F0]/50 focus:outline-none"
+                    : "w-full bg-transparent text-base sm:text-sm text-[#04222B] placeholder:text-[#0A3D4A]/50 focus:outline-none"
                 }
               />
             </div>
@@ -438,7 +454,7 @@ export default function HomePage() {
         </div>
 
         {/* نوار آمار و اعتماد سریع */}
-        <div className="grid grid-cols-3 gap-3 max-w-2xl mx-auto pt-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 max-w-2xl mx-auto pt-4">
           {[
             { value: "۱۰۰٪ شمسی", label: "تقویم جلالی یکپارچه" },
             { value: "ضد تداخل", label: "کنترل هم‌زمانی رزرو" },
@@ -465,8 +481,8 @@ export default function HomePage() {
 
       {/* بخش متخصصان فعال پلتفرم */}
       {(loadingSpecialists || visibleFeaturedUsers.length > 0) && (
-        <section className="max-w-5xl mx-auto px-6 pb-14 relative z-10">
-          <div className="flex items-center justify-between mb-5">
+        <section className="max-w-5xl mx-auto px-4 sm:px-6 pb-14 relative z-10">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
             <div>
               <h2 className={isDark ? "text-lg sm:text-xl font-extrabold text-white" : "text-lg sm:text-xl font-extrabold text-[#04222B]"}>
                 متخصصان آماده پذیرش نوبت
@@ -479,8 +495,8 @@ export default function HomePage() {
               href="/book"
               className={
                 isDark
-                  ? "text-xs font-bold px-4 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/15 text-[#98D8D0] transition"
-                  : "text-xs font-bold px-4 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#1D8B94] transition"
+                  ? "shrink-0 whitespace-nowrap text-xs font-bold px-4 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/15 text-[#98D8D0] transition"
+                  : "shrink-0 whitespace-nowrap text-xs font-bold px-4 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#1D8B94] transition"
               }
             >
               مشاهده همه ←
@@ -520,7 +536,7 @@ export default function HomePage() {
                         <span>{user.full_name?.charAt(0) || "م"}</span>
                       )}
                     </div>
-                    <div className="min-w-0 text-right">
+                    <div className="min-w-0 text-right flex-1">
                       <h3 className={isDark ? "font-bold text-sm text-white truncate" : "font-bold text-sm text-[#04222B] truncate"}>
                         {user.full_name}
                       </h3>
@@ -528,12 +544,35 @@ export default function HomePage() {
                         {user.headline || "مشاور و متخصص مستقل"}
                       </p>
                     </div>
+                    {(user.available_slots_count ?? 0) > 0 && (
+                      <span
+                        className={
+                          isDark
+                            ? "shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300"
+                            : "shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-700"
+                        }
+                      >
+                        {(user.available_slots_count ?? 0).toLocaleString("fa-IR")} وقت آزاد
+                      </span>
+                    )}
                   </div>
-                  <div className="flex items-center justify-between pt-2 border-t border-white/10 text-xs">
+                  <div
+                    className={
+                      isDark
+                        ? "flex items-center justify-between pt-2 border-t border-white/10 text-xs"
+                        : "flex items-center justify-between pt-2 border-t border-[#98D8D0]/40 text-xs"
+                    }
+                  >
                     <span dir="ltr" className={isDark ? "text-[#E2F4F0]/60 truncate" : "text-[#0A3D4A]/65 truncate"}>
                       /book/{user.slug}
                     </span>
-                    <span className="font-bold text-[#1D8B94] group-hover:translate-x-[-2px] transition-transform">
+                    <span
+                      className={
+                        isDark
+                          ? "font-bold text-[#4FB8B4] group-hover:translate-x-[-2px] transition-transform"
+                          : "font-bold text-[#1D8B94] group-hover:translate-x-[-2px] transition-transform"
+                      }
+                    >
                       رزرو نوبت ←
                     </span>
                   </div>
@@ -544,294 +583,331 @@ export default function HomePage() {
         </section>
       )}
 
-      {/* کارت پیش‌نمایش رزرو زنده */}
-      <section id="demo-preview" className="max-w-5xl mx-auto px-6 pb-20 relative z-10">
+      {/* کارت پیش‌نمایش رزرو زنده (نمای پنجره محصول) */}
+      <section id="demo-preview" className="max-w-5xl mx-auto px-4 sm:px-6 pb-20 relative z-10">
         <div
           className={
             isDark
-              ? "border-2 border-dashed p-6 sm:p-8 rounded-3xl backdrop-blur-xl bg-[#04222B]/70 border-[#4FB8B4]/45 shadow-2xl space-y-6"
-              : "border-2 border-dashed p-6 sm:p-8 rounded-3xl backdrop-blur-xl bg-white/90 border-[#1D8B94]/40 shadow-xl space-y-6"
+              ? "rounded-3xl overflow-hidden border border-[#4FB8B4]/40 backdrop-blur-xl bg-[#04222B]/80 shadow-2xl"
+              : "rounded-3xl overflow-hidden border border-[#1D8B94]/30 backdrop-blur-xl bg-white/95 shadow-xl"
           }
         >
+          {/* نوار بالای پنجره نمایشی */}
           <div
             className={
               isDark
-                ? "flex flex-wrap items-center justify-between gap-4 border-b pb-5 border-white/10"
-                : "flex flex-wrap items-center justify-between gap-4 border-b pb-5 border-[#98D8D0]/40"
+                ? "px-5 py-3 border-b border-white/10 bg-[#031920]/90 flex flex-wrap items-center justify-between gap-3"
+                : "px-5 py-3 border-b border-[#98D8D0]/40 bg-[#E2F4F0]/75 flex flex-wrap items-center justify-between gap-3"
             }
           >
-            <div className="flex items-center gap-3.5">
-              <input
-                type="file"
-                accept="image/*"
-                ref={fileInputRef}
-                onChange={handleAvatarChange}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                title="کلیک برای تغییر عکس پروفایل"
-                className="w-12 h-12 rounded-2xl border bg-[#1D8B94] border-white/30 flex items-center justify-center overflow-hidden relative group cursor-pointer shadow-sm shrink-0"
-              >
-                {avatarUrl ? (
-                  <img src={avatarUrl} alt="پروفایل" className="w-full h-full object-cover" />
-                ) : (
-                  <span className="text-white font-bold text-base">ش</span>
-                )}
-                <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                  <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
-                  </svg>
-                </div>
-              </button>
+            <div className="flex items-center gap-2">
+              <span className="w-3 h-3 rounded-full bg-rose-400/80"></span>
+              <span className="w-3 h-3 rounded-full bg-amber-400/80"></span>
+              <span className="w-3 h-3 rounded-full bg-emerald-400/80"></span>
+            </div>
 
-              <div className="text-right">
-                <h2 className={isDark ? "font-bold text-base text-white" : "font-bold text-base text-[#04222B]"}>
-                  پورتال رزرواسیون نمونه (محیط آزمایشی)
-                </h2>
-                <p className={isDark ? "text-xs text-[#98D8D0]" : "text-xs text-[#1D8B94]"}>
-                  بدون نیاز به ثبت‌نام امتحان کنید • لینک نمونه: soloportal.ir/book/your-name
-                </p>
-              </div>
+            <div
+              dir="ltr"
+              className={
+                isDark
+                  ? "text-[11px] font-mono px-3 sm:px-4 py-1 rounded-lg bg-white/5 border border-white/10 text-[#98D8D0]/90 truncate max-w-full"
+                  : "text-[11px] font-mono px-3 sm:px-4 py-1 rounded-lg bg-white border border-[#98D8D0]/50 text-[#1D8B94] truncate max-w-full"
+              }
+            >
+              soloportal.ir/book/your-name
             </div>
 
             <span
               className={
                 isDark
-                  ? "text-xs px-3.5 py-1.5 rounded-full font-bold border bg-amber-400/15 text-amber-300 border-amber-400/35"
-                  : "text-xs px-3.5 py-1.5 rounded-full font-bold border bg-amber-500/10 text-amber-700 border-amber-500/30"
+                  ? "text-[11px] px-3 py-1 rounded-full font-bold border bg-amber-400/15 text-amber-300 border-amber-400/35"
+                  : "text-[11px] px-3 py-1 rounded-full font-bold border bg-amber-500/10 text-amber-700 border-amber-500/30"
               }
             >
               دمو نمایشی
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {SERVICES.map((service) => {
-              const isSelected = selectedServiceId === service.id;
-              return (
-                <div
-                  key={service.id}
-                  onClick={() => handleSelectService(service)}
-                  className={
-                    isSelected
-                      ? isDark
-                        ? "p-5 rounded-2xl border-2 border-[#4FB8B4] bg-[#1D8B94]/20 text-right flex flex-col justify-between gap-5 cursor-pointer transition shadow-lg"
-                        : "p-5 rounded-2xl border-2 border-[#1D8B94] bg-[#E2F4F0]/90 text-right flex flex-col justify-between gap-5 cursor-pointer transition shadow-md"
-                      : isDark
-                      ? "p-5 rounded-2xl border border-white/10 bg-white/5 hover:bg-white/10 text-right flex flex-col justify-between gap-5 cursor-pointer transition"
-                      : "p-5 rounded-2xl border border-[#98D8D0]/50 bg-white/75 hover:bg-white text-right flex flex-col justify-between gap-5 cursor-pointer transition"
-                  }
-                >
-                  <div className="space-y-2.5">
-                    <span
-                      className={
-                        isDark
-                          ? "inline-block text-[11px] px-2.5 py-0.5 rounded-lg bg-white/10 text-[#98D8D0]"
-                          : "inline-block text-[11px] px-2.5 py-0.5 rounded-lg bg-[#1D8B94]/10 text-[#1D8B94] font-medium"
-                      }
-                    >
-                      {service.tag}
-                    </span>
-                    <h3 className={isDark ? "font-bold text-base text-white" : "font-bold text-base text-[#04222B]"}>
-                      {service.title}
-                    </h3>
-                    <p className={isDark ? "text-xs text-[#E2F4F0]/70" : "text-xs text-[#0A3D4A]/80"}>
-                      {service.subtitle}
-                    </p>
-                  </div>
-
-                  <div
-                    className={
-                      isDark
-                        ? "pt-3 border-t border-white/10 flex items-center justify-between"
-                        : "pt-3 border-t border-[#98D8D0]/40 flex items-center justify-between"
-                    }
-                  >
-                    <span className={isDark ? "text-sm font-bold text-[#98D8D0]" : "text-sm font-bold text-[#04222B]"}>
-                      {service.price}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleSelectService(service);
-                      }}
-                      className={
-                        isSelected
-                          ? "text-xs font-bold px-4 py-1.5 rounded-xl bg-[#1D8B94] text-white shadow cursor-pointer"
-                          : isDark
-                          ? "text-xs font-semibold px-4 py-1.5 rounded-xl bg-white/10 hover:bg-[#1D8B94] text-white cursor-pointer transition"
-                          : "text-xs font-semibold px-4 py-1.5 rounded-xl bg-[#1D8B94]/15 hover:bg-[#1D8B94] text-[#04222B] hover:text-white cursor-pointer transition"
-                      }
-                    >
-                      {isSelected ? "انتخاب شد ✓" : "انتخاب"}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          <div
-            className={
-              isDark
-                ? "p-5 rounded-2xl border bg-white/5 border-white/10 space-y-4"
-                : "p-5 rounded-2xl border bg-[#E2F4F0]/50 border-[#98D8D0]/50 space-y-4"
-            }
-          >
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <span className={isDark ? "text-xs sm:text-sm font-semibold text-white" : "text-xs sm:text-sm font-semibold text-[#04222B]"}>
-                ساعت‌های آزاد برای «{selectedService.title}» ({duration} دقیقه):
-              </span>
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setShowMoreTimes(!showMoreTimes)}
-                  className={
-                    isDark
-                      ? "text-xs text-[#98D8D0] hover:text-white cursor-pointer underline underline-offset-4"
-                      : "text-xs text-[#1D8B94] hover:text-[#04222B] cursor-pointer underline underline-offset-4"
-                  }
-                >
-                  {showMoreTimes ? "ساعت‌های کمتر" : "+ ساعت‌های بیشتر"}
-                </button>
-                <button
-                  type="button"
-                 onClick={() => setShowCustomSettings(!showCustomSettings)}
-                 className={
-                   isDark
-                     ? "text-xs px-3 py-1.5 rounded-xl bg-[#1D8B94]/35 hover:bg-[#1D8B94]/60 text-white border border-white/20 cursor-pointer transition inline-flex items-center gap-1.5"
-                     : "text-xs px-3 py-1.5 rounded-xl bg-[#1D8B94]/15 hover:bg-[#1D8B94]/25 text-[#04222B] border border-[#1D8B94]/30 cursor-pointer transition inline-flex items-center gap-1.5"
-                  }
-                >
-  {!showCustomSettings && (
-    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-      <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6l4 2m6-2a10 10 0 11-20 0 10 10 0 0120 0z" />
-    </svg>
-  )}
-  <span>{showCustomSettings ? "بستن تنظیم دستی" : "زمان و مدت دلخواه"}</span>
-</button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              {displayedTimes.map((time) => {
-                const isSelected = selectedTime === time;
-                return (
-                  <button
-                    key={time}
-                    type="button"
-                    onClick={() => {
-                      setSelectedTime(time);
-                      setBookingSuccess(false);
-                    }}
-                    className={
-                      isSelected
-                        ? "text-white text-center py-2.5 rounded-xl text-xs font-bold bg-[#1D8B94] border border-[#4FB8B4] shadow-md cursor-pointer"
-                        : isDark
-                        ? "border text-center py-2.5 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/15 text-[#98D8D0] border-white/10 cursor-pointer transition"
-                        : "border text-center py-2.5 rounded-xl text-xs font-medium bg-white hover:bg-[#E2F4F0] text-[#1D8B94] border-[#98D8D0]/50 cursor-pointer transition"
-                    }
-                  >
-                    {time}
-                  </button>
-                );
-              })}
-            </div>
-
-            {showCustomSettings && (
-              <div
-                className={
-                  isDark
-                    ? "p-4 rounded-xl border bg-[#04222B]/70 border-white/15 space-y-4 text-xs"
-                    : "p-4 rounded-xl border bg-white border-[#98D8D0]/50 space-y-4 text-xs shadow-sm"
-                }
-              >
-                <div className="space-y-2">
-                  <label className="font-semibold block">انتخاب مدت زمان جلسه (دقیقه):</label>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {presetDurations.map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => setDuration(d)}
-                        className={
-                          duration === d
-                            ? "px-3 py-1.5 rounded-lg font-bold bg-[#1D8B94] text-white cursor-pointer"
-                            : isDark
-                            ? "px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[#98D8D0] cursor-pointer"
-                            : "px-3 py-1.5 rounded-lg bg-[#E2F4F0] hover:bg-[#98D8D0]/40 text-[#04222B] cursor-pointer"
-                        }
-                      >
-                        {d} دقیقه
-                      </button>
-                    ))}
-                    <input
-                      type="number"
-                      min="5"
-                      max="300"
-                      placeholder="مدت دلخواه..."
-                      onChange={(e) => {
-                        if (e.target.value) setDuration(toPersianDigits(e.target.value));
-                      }}
-                      className={
-                        isDark
-                          ? "w-28 px-2.5 py-1.5 rounded-lg border bg-[#04222B] border-white/20 text-white placeholder:text-white/40 focus:outline-none"
-                          : "w-28 px-2.5 py-1.5 rounded-lg border bg-white border-[#98D8D0] text-[#04222B] placeholder:text-[#04222B]/40 focus:outline-none"
-                      }
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-2 pt-2 border-t border-white/10">
-                  <label className="font-semibold block">تعیین ساعت دلخواه جلسه:</label>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      type="time"
-                      value={customTimeInput}
-                      onChange={(e) => setCustomTimeInput(e.target.value)}
-                      className={
-                        isDark
-                          ? "px-3 py-1.5 rounded-lg border bg-[#04222B] border-white/20 text-white focus:outline-none cursor-pointer"
-                          : "px-3 py-1.5 rounded-lg border bg-white border-[#98D8D0] text-[#04222B] focus:outline-none cursor-pointer"
-                      }
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddCustomTime}
-                      className="px-4 py-1.5 rounded-lg font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] text-white cursor-pointer transition shadow-sm"
-                    >
-                      افزودن و انتخاب این ساعت
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
+          <div className="p-6 sm:p-8 space-y-6">
             <div
               className={
                 isDark
-                  ? "pt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#98D8D0] border-t border-white/10"
-                  : "pt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#0A3D4A] border-t border-[#98D8D0]/40"
+                  ? "flex flex-wrap items-center justify-between gap-4 border-b pb-5 border-white/10"
+                  : "flex flex-wrap items-center justify-between gap-4 border-b pb-5 border-[#98D8D0]/40"
               }
             >
-              <span>
-                انتخاب فعلی:{" "}
-                <strong className={isDark ? "text-white" : "text-[#04222B]"}>
-                  {selectedService.title} — ساعت {selectedTime} ({duration} دقیقه)
-                </strong>
-              </span>
+              <div className="flex items-center gap-3.5">
+                <input
+                  type="file"
+                  accept="image/*"
+                  ref={fileInputRef}
+                  onChange={handleAvatarChange}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  title="کلیک برای تغییر عکس پروفایل"
+                  className="w-12 h-12 rounded-2xl border bg-[#1D8B94] border-white/30 flex items-center justify-center overflow-hidden relative group cursor-pointer shadow-sm shrink-0"
+                >
+                  {avatarUrl ? (
+                    <img src={avatarUrl} alt="پروفایل" className="w-full h-full object-cover" />
+                  ) : (
+                    <span className="text-white font-bold text-base">ش</span>
+                  )}
+                  <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                    <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+                    </svg>
+                  </div>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => setBookingSuccess(true)}
-                className="px-5 py-2 rounded-xl font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] text-white shadow cursor-pointer transition"
+                <div className="text-right">
+                  <h2 className={isDark ? "font-bold text-base text-white" : "font-bold text-base text-[#04222B]"}>
+                    پورتال رزرواسیون نمونه (محیط آزمایشی)
+                  </h2>
+                  <p className={isDark ? "text-xs text-[#98D8D0]" : "text-xs text-[#1D8B94]"}>
+                    بدون نیاز به ثبت‌نام امتحان کنید — خدمات و ساعت دلخواه را انتخاب نمایید
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* ستون خدمات */}
+              <div className="lg:col-span-7 space-y-3">
+                {SERVICES.map((service) => {
+                  const isSelected = selectedServiceId === service.id;
+                  return (
+                    <div
+                      key={service.id}
+                      onClick={() => handleSelectService(service)}
+                      className={
+                        isSelected
+                          ? isDark
+                            ? "p-4 rounded-2xl border-2 border-[#4FB8B4] bg-[#1D8B94]/20 text-right flex flex-wrap items-center justify-between gap-4 cursor-pointer transition shadow-lg"
+                            : "p-4 rounded-2xl border-2 border-[#1D8B94] bg-[#E2F4F0]/90 text-right flex flex-wrap items-center justify-between gap-4 cursor-pointer transition shadow-md"
+                          : isDark
+                          ? "p-4 rounded-2xl border border-white/10 bg-white/5 hover:bg-white/10 text-right flex flex-wrap items-center justify-between gap-4 cursor-pointer transition"
+                          : "p-4 rounded-2xl border border-[#98D8D0]/50 bg-[#F2F8F6]/70 hover:bg-white text-right flex flex-wrap items-center justify-between gap-4 cursor-pointer transition"
+                      }
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={
+                              isDark
+                                ? "inline-block text-[11px] px-2.5 py-0.5 rounded-lg bg-white/10 text-[#98D8D0]"
+                                : "inline-block text-[11px] px-2.5 py-0.5 rounded-lg bg-[#1D8B94]/10 text-[#1D8B94] font-medium"
+                            }
+                          >
+                            {service.tag}
+                          </span>
+                          <h3 className={isDark ? "font-bold text-sm sm:text-base text-white" : "font-bold text-sm sm:text-base text-[#04222B]"}>
+                            {service.title}
+                          </h3>
+                        </div>
+                        <p className={isDark ? "text-xs text-[#E2F4F0]/70" : "text-xs text-[#0A3D4A]/80"}>
+                          {service.subtitle}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-3 shrink-0">
+                        <span className={isDark ? "text-xs sm:text-sm font-bold text-[#98D8D0]" : "text-xs sm:text-sm font-bold text-[#04222B]"}>
+                          {service.price}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSelectService(service);
+                          }}
+                          className={
+                            isSelected
+                              ? "text-xs font-bold px-3.5 py-1.5 rounded-xl bg-[#1D8B94] text-white shadow cursor-pointer"
+                              : isDark
+                              ? "text-xs font-semibold px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-[#1D8B94] text-white cursor-pointer transition"
+                              : "text-xs font-semibold px-3.5 py-1.5 rounded-xl bg-[#1D8B94]/15 hover:bg-[#1D8B94] text-[#04222B] hover:text-white cursor-pointer transition"
+                          }
+                        >
+                          {isSelected ? "انتخاب شد ✓" : "انتخاب"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* ستون انتخاب زمان و تایید */}
+              <div
+                className={
+                  isDark
+                    ? "lg:col-span-5 p-5 rounded-2xl border bg-white/5 border-white/10 space-y-4"
+                    : "lg:col-span-5 p-5 rounded-2xl border bg-[#E2F4F0]/50 border-[#98D8D0]/50 space-y-4"
+                }
               >
-                {bookingSuccess ? "✓ رزرو آزمایشی ثبت شد" : "تست ثبت این نوبت"}
-              </button>
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <span className={isDark ? "text-xs font-semibold text-white" : "text-xs font-semibold text-[#04222B]"}>
+                    ساعت‌های آزاد ({duration} دقیقه):
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowMoreTimes(!showMoreTimes)}
+                      className={
+                        isDark
+                          ? "text-[11px] text-[#98D8D0] hover:text-white cursor-pointer underline underline-offset-4"
+                          : "text-[11px] text-[#1D8B94] hover:text-[#04222B] cursor-pointer underline underline-offset-4"
+                      }
+                    >
+                      {showMoreTimes ? "کمتر" : "+ بیشتر"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowCustomSettings(!showCustomSettings)}
+                      className={
+                        isDark
+                          ? "text-[11px] px-2.5 py-1 rounded-lg bg-[#1D8B94]/35 hover:bg-[#1D8B94]/60 text-white border border-white/20 cursor-pointer transition inline-flex items-center gap-1"
+                          : "text-[11px] px-2.5 py-1 rounded-lg bg-[#1D8B94]/15 hover:bg-[#1D8B94]/25 text-[#04222B] border border-[#1D8B94]/30 cursor-pointer transition inline-flex items-center gap-1"
+                      }
+                    >
+                      {!showCustomSettings && (
+                        <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6l4 2m6-2a10 10 0 11-20 0 10 10 0 0120 0z" />
+                        </svg>
+                      )}
+                      <span>{showCustomSettings ? "بستن" : "ساعت دلخواه"}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  {displayedTimes.map((time) => {
+                    const isSelected = selectedTime === time;
+                    return (
+                      <button
+                        key={time}
+                        type="button"
+                        onClick={() => {
+                          setSelectedTime(time);
+                          setBookingSuccess(false);
+                        }}
+                        className={
+                          isSelected
+                            ? "text-white text-center py-2.5 rounded-xl text-xs font-bold bg-[#1D8B94] border border-[#4FB8B4] shadow-md cursor-pointer"
+                            : isDark
+                            ? "border text-center py-2.5 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/15 text-[#98D8D0] border-white/10 cursor-pointer transition"
+                            : "border text-center py-2.5 rounded-xl text-xs font-medium bg-white hover:bg-[#E2F4F0] text-[#1D8B94] border-[#98D8D0]/50 cursor-pointer transition"
+                        }
+                      >
+                        {time}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {showCustomSettings && (
+                  <div
+                    className={
+                      isDark
+                        ? "p-3.5 rounded-xl border bg-[#04222B]/70 border-white/15 space-y-3 text-xs"
+                        : "p-3.5 rounded-xl border bg-white border-[#98D8D0]/50 space-y-3 text-xs shadow-sm"
+                    }
+                  >
+                    <div className="space-y-1.5">
+                      <label className="font-semibold block">مدت زمان (دقیقه):</label>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {presetDurations.map((d) => (
+                          <button
+                            key={d}
+                            type="button"
+                            onClick={() => setDuration(d)}
+                            className={
+                              duration === d
+                                ? "px-2.5 py-1 rounded-lg font-bold bg-[#1D8B94] text-white cursor-pointer"
+                                : isDark
+                                ? "px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[#98D8D0] cursor-pointer"
+                                : "px-2.5 py-1 rounded-lg bg-[#E2F4F0] hover:bg-[#98D8D0]/40 text-[#04222B] cursor-pointer"
+                            }
+                          >
+                            {d}
+                          </button>
+                        ))}
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          placeholder="دلخواه..."
+                          onChange={(e) => {
+                            const digits = toEnglishDigits(e.target.value).replace(/[^\d]/g, "");
+                            if (digits) {
+                              const clamped = Math.min(300, Math.max(5, Number(digits)));
+                              setDuration(toPersianDigits(String(clamped)));
+                            }
+                          }}
+                          className={
+                            isDark
+                              ? "w-20 px-2 py-1 rounded-lg border bg-[#04222B] border-white/20 text-base sm:text-xs text-white placeholder:text-white/40 focus:outline-none"
+                              : "w-20 px-2 py-1 rounded-lg border bg-white border-[#98D8D0] text-base sm:text-xs text-[#04222B] placeholder:text-[#04222B]/40 focus:outline-none"
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div
+                      className={
+                        isDark
+                          ? "space-y-1.5 pt-2 border-t border-white/10"
+                          : "space-y-1.5 pt-2 border-t border-[#98D8D0]/40"
+                      }
+                    >
+                      <label className="font-semibold block">ساعت دلخواه:</label>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="time"
+                          value={customTimeInput}
+                          onChange={(e) => setCustomTimeInput(e.target.value)}
+                          className={
+                            isDark
+                              ? "px-2.5 py-1 rounded-lg border bg-[#04222B] border-white/20 text-white focus:outline-none cursor-pointer"
+                              : "px-2.5 py-1 rounded-lg border bg-white border-[#98D8D0] text-[#04222B] focus:outline-none cursor-pointer"
+                          }
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAddCustomTime}
+                          className="px-3 py-1 rounded-lg font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] text-white cursor-pointer transition shadow-sm"
+                        >
+                          افزودن
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div
+                  className={
+                    isDark
+                      ? "pt-3 space-y-3 text-xs text-[#98D8D0] border-t border-white/10"
+                      : "pt-3 space-y-3 text-xs text-[#0A3D4A] border-t border-[#98D8D0]/40"
+                  }
+                >
+                  <div>
+                    انتخاب فعلی:{" "}
+                    <strong className={isDark ? "text-white" : "text-[#04222B]"}>
+                      {selectedService.title} — ساعت {selectedTime}
+                    </strong>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setBookingSuccess(true)}
+                    className="w-full py-2.5 rounded-xl font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] text-white shadow cursor-pointer transition"
+                  >
+                    {bookingSuccess ? "✓ رزرو آزمایشی ثبت شد" : "تست ثبت این نوبت"}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -842,46 +918,65 @@ export default function HomePage() {
         id="how-it-works"
         className={
           isDark
-            ? "max-w-7xl mx-auto px-6 py-16 border-t relative z-10 border-white/10"
-            : "max-w-7xl mx-auto px-6 py-16 border-t relative z-10 border-white/60"
+            ? "w-full border-y relative z-10 border-white/10 bg-[#031920]/55"
+            : "w-full border-y relative z-10 border-white/80 bg-white/55"
         }
       >
-        <div className="text-center max-w-2xl mx-auto mb-12 space-y-2.5">
-          <h2
-            className={
-              isDark
-                ? "text-2xl sm:text-3xl font-extrabold tracking-tight text-white"
-                : "text-2xl sm:text-3xl font-extrabold tracking-tight text-[#04222B]"
-            }
-          >
-            سولوپورتال چطور کار می‌کند؟
-          </h2>
-          <p className={isDark ? "text-sm text-[#E2F4F0]/75" : "text-sm text-[#0A3D4A]/80"}>
-            شروع به کار برای متخصصان و رزرو وقت برای مراجعان تنها در سه گام ساده انجام می‌شود.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          {HOW_IT_WORKS.map((item, index) => (
-            <div
-              key={index}
+        <div className="max-w-7xl mx-auto px-6 py-16">
+          <div className="text-center max-w-2xl mx-auto mb-12 space-y-2.5">
+            <h2
               className={
                 isDark
-                  ? "p-7 rounded-3xl border border-white/15 bg-[#04222B]/65 text-right space-y-3 shadow-lg"
-                  : "p-7 rounded-3xl border border-white bg-white/90 text-right space-y-3 shadow-md"
+                  ? "text-2xl sm:text-3xl font-extrabold tracking-tight text-white"
+                  : "text-2xl sm:text-3xl font-extrabold tracking-tight text-[#04222B]"
               }
             >
-              <span className="inline-block text-xs font-bold px-3 py-1 rounded-full bg-[#1D8B94]/20 text-[#1D8B94] border border-[#1D8B94]/30">
-                {item.step}
-              </span>
-              <h3 className={isDark ? "font-bold text-base text-white" : "font-bold text-base text-[#04222B]"}>
-                {item.title}
-              </h3>
-              <p className={isDark ? "text-xs sm:text-sm leading-relaxed text-[#E2F4F0]/75" : "text-xs sm:text-sm leading-relaxed text-[#0A3D4A]/80"}>
-                {item.desc}
-              </p>
-            </div>
-          ))}
+              سولوپورتال چطور کار می‌کند؟
+            </h2>
+            <p className={isDark ? "text-sm text-[#E2F4F0]/75" : "text-sm text-[#0A3D4A]/80"}>
+              شروع به کار برای متخصصان و رزرو وقت برای مراجعان تنها در سه گام ساده انجام می‌شود.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 relative">
+            {HOW_IT_WORKS.map((item, index) => (
+              <div
+                key={index}
+                className={
+                  isDark
+                    ? "relative p-7 rounded-3xl border border-white/15 bg-[#04222B]/75 hover:border-[#4FB8B4]/50 hover:-translate-y-1 text-right space-y-3 shadow-lg transition"
+                    : "relative p-7 rounded-3xl border border-white bg-white/95 hover:border-[#1D8B94]/40 hover:-translate-y-1 text-right space-y-3 shadow-md transition"
+                }
+              >
+                <div className="flex items-center justify-between">
+                  <span
+                    className={
+                      isDark
+                        ? "inline-block text-xs font-bold px-3 py-1 rounded-full bg-[#1D8B94]/25 text-[#98D8D0] border border-[#4FB8B4]/30"
+                        : "inline-block text-xs font-bold px-3 py-1 rounded-full bg-[#1D8B94]/10 text-[#1D8B94] border border-[#1D8B94]/25"
+                    }
+                  >
+                    {item.step}
+                  </span>
+                  <span
+                    className={
+                      isDark
+                        ? "text-2xl font-extrabold text-white/15"
+                        : "text-2xl font-extrabold text-[#1D8B94]/20"
+                    }
+                  >
+                    {toPersianDigits(String(index + 1).padStart(2, "0"))}
+                  </span>
+                </div>
+                <h3 className={isDark ? "font-bold text-base text-white" : "font-bold text-base text-[#04222B]"}>
+                  {item.title}
+                </h3>
+                <p className={isDark ? "text-xs sm:text-sm leading-relaxed text-[#E2F4F0]/75" : "text-xs sm:text-sm leading-relaxed text-[#0A3D4A]/80"}>
+                  {item.desc}
+                </p>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -1018,6 +1113,44 @@ export default function HomePage() {
             <p className={isDark ? "text-xs sm:text-sm leading-relaxed text-[#E2F4F0]/75" : "text-xs sm:text-sm leading-relaxed text-[#0A3D4A]/80"}>
               محافظت دو سطحی از اطلاعات فریلنسرها و حفظ حریم خصوصی مراجعان با توکن‌های رمزنگاری‌شده.
             </p>
+          </div>
+        </div>
+      </section>
+
+      {/* بنر دعوت به اقدام پایانی */}
+      <section className="max-w-5xl mx-auto px-6 pb-20 relative z-10">
+        <div
+          className={
+            isDark
+              ? "p-8 sm:p-10 rounded-3xl border border-[#4FB8B4]/35 bg-gradient-to-l from-[#1D8B94]/25 via-[#04222B]/85 to-[#04222B]/90 shadow-2xl flex flex-col md:flex-row items-center justify-between gap-6 text-right"
+              : "p-8 sm:p-10 rounded-3xl border border-[#1D8B94]/25 bg-gradient-to-l from-[#E2F4F0] via-white to-white shadow-xl flex flex-col md:flex-row items-center justify-between gap-6 text-right"
+          }
+        >
+          <div className="space-y-2 max-w-xl">
+            <h2 className={isDark ? "text-xl sm:text-2xl font-extrabold text-white" : "text-xl sm:text-2xl font-extrabold text-[#04222B]"}>
+              آماده ساخت پورتال اختصاصی نوبت‌دهی خود هستید؟
+            </h2>
+            <p className={isDark ? "text-xs sm:text-sm text-[#E2F4F0]/75 leading-relaxed" : "text-xs sm:text-sm text-[#0A3D4A]/80 leading-relaxed"}>
+              در کمتر از یک دقیقه لینک شخصی خودتان را بسازید، تقویم شمسی هفتگی را بچینید و مدیریت رزروها را خودکار کنید.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <a
+              href={authUser ? "/dashboard" : "/login?mode=register"}
+              className="px-6 py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] text-white shadow-lg transition"
+            >
+              {authUser ? "ورود به داشبورد من ←" : "ساخت رایگان پورتال ←"}
+            </a>
+            <a
+              href="/book"
+              className={
+                isDark
+                  ? "px-5 py-3 rounded-2xl text-xs sm:text-sm font-semibold border border-white/20 bg-white/5 hover:bg-white/15 text-[#98D8D0] transition"
+                  : "px-5 py-3 rounded-2xl text-xs sm:text-sm font-semibold border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#1D8B94] transition"
+              }
+            >
+              جستجوی متخصصان
+            </a>
           </div>
         </div>
       </section>

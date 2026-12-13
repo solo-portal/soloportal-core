@@ -64,9 +64,19 @@ function LoginFormContent() {
       return;
     }
 
-    if (mode === "register" && (!fullName.trim() || !slug.trim())) {
-      setErrorMsg("لطفاً نام و نام خانوادگی و اسلاگ اختصاصی پورتال را وارد کنید.");
-      return;
+    if (mode === "register") {
+      if (fullName.trim().length < 2) {
+        setErrorMsg("نام و نام خانوادگی باید حداقل ۲ کاراکتر باشد.");
+        return;
+      }
+      if (slug.trim().length < 2) {
+        setErrorMsg("اسلاگ اختصاصی پورتال باید حداقل ۲ کاراکتر (حروف انگلیسی، عدد یا خط تیره) باشد.");
+        return;
+      }
+      if (password.length < 6) {
+        setErrorMsg("رمز عبور باید حداقل ۶ کاراکتر باشد.");
+        return;
+      }
     }
 
     setIsLoading(true);
@@ -108,9 +118,9 @@ function LoginFormContent() {
         })
       );
 
-      // ۴. هدایت به مسیر redirect (در صورت وجود) یا داشبورد
+      // ۴. هدایت امن به مسیر redirect (در صورت وجود) یا داشبورد
       const redirectPath = searchParams.get("redirect");
-      if (redirectPath && redirectPath.startsWith("/")) {
+      if (redirectPath && redirectPath.startsWith("/") && !redirectPath.startsWith("//")) {
         router.push(redirectPath);
       } else {
         router.push("/dashboard");
@@ -127,7 +137,7 @@ function LoginFormContent() {
   };
 
   if (!isMounted) {
-    return <div className="min-h-screen bg-[#04222B]" />;
+    return <div className="min-h-screen bg-transparent" />;
   }
 
   return (
@@ -135,8 +145,8 @@ function LoginFormContent() {
       dir="rtl"
       className={
         isDark
-          ? "min-h-screen bg-gradient-to-br from-[#04222B] via-[#0A3D4A] to-[#10606F] text-[#E2F4F0] font-sans relative overflow-x-hidden flex flex-col justify-between"
-          : "min-h-screen bg-gradient-to-br from-[#E2F4F0] via-[#F2F8F6] to-[#98D8D0]/30 text-[#04222B] font-sans relative overflow-x-hidden flex flex-col justify-between"
+          ? "min-h-screen bg-gradient-to-br from-[#04222B] via-[#0A3D4A] to-[#10606F] text-[#E2F4F0] font-sans relative overflow-x-clip flex flex-col justify-between dark-color-scheme"
+          : "min-h-screen bg-gradient-to-br from-[#E2F4F0] via-[#F2F8F6] to-[#98D8D0]/30 text-[#04222B] font-sans relative overflow-x-clip flex flex-col justify-between light-color-scheme"
       }
     >
       <div
@@ -156,8 +166,8 @@ function LoginFormContent() {
             : "w-full border-b backdrop-blur-md sticky top-0 z-50 border-white/60 bg-white/80"
         }
       >
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
-          <a href="/" className="flex items-center gap-3">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3">
+          <a href="/" className="flex items-center gap-2.5 sm:gap-3 shrink-0">
             <div
               className={
                 isDark
@@ -204,8 +214,8 @@ function LoginFormContent() {
               href="/"
               className={
                 isDark
-                  ? "text-xs sm:text-sm font-medium px-4 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-[#E2F4F0] transition"
-                  : "text-xs sm:text-sm font-medium px-4 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#04222B] transition"
+                  ? "text-xs sm:text-sm font-medium px-3.5 sm:px-4 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-[#E2F4F0] whitespace-nowrap transition"
+                  : "text-xs sm:text-sm font-medium px-3.5 sm:px-4 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#04222B] whitespace-nowrap transition"
               }
             >
               بازگشت به صفحه اصلی
@@ -215,12 +225,12 @@ function LoginFormContent() {
       </header>
 
       {/* کارت مرکزی ورود و ثبت‌نام */}
-      <main className="max-w-md w-full mx-auto px-6 py-12 relative z-10">
+      <main className="max-w-md w-full mx-auto px-4 sm:px-6 py-8 sm:py-12 relative z-10">
         <div
           className={
             isDark
-              ? "border p-7 sm:p-8 rounded-3xl backdrop-blur-xl bg-[#04222B]/75 border-white/15 shadow-2xl space-y-6"
-              : "border p-7 sm:p-8 rounded-3xl backdrop-blur-xl bg-white/90 border-white shadow-xl space-y-6"
+              ? "border p-5 sm:p-8 rounded-3xl backdrop-blur-xl bg-[#04222B]/75 border-white/15 shadow-2xl space-y-6"
+              : "border p-5 sm:p-8 rounded-3xl backdrop-blur-xl bg-white/90 border-white shadow-xl space-y-6"
           }
         >
           <div className="text-center space-y-2">
@@ -288,11 +298,11 @@ function LoginFormContent() {
                   type="text"
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
-                  placeholder="مثلاً: شقایق خوبکار"
+                  placeholder="مثلاً: علی رضایی"
                   className={
                     isDark
-                      ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4]"
-                      : "w-full px-4 py-2.5 rounded-xl border bg-white border-[#98D8D0]/60 text-sm text-[#04222B] placeholder:text-[#04222B]/35 focus:outline-none focus:border-[#1D8B94]"
+                      ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4]"
+                      : "w-full px-4 py-2.5 rounded-xl border bg-white border-[#98D8D0]/60 text-base sm:text-sm text-[#04222B] placeholder:text-[#04222B]/35 focus:outline-none focus:border-[#1D8B94]"
                   }
                 />
               </div>
@@ -310,8 +320,8 @@ function LoginFormContent() {
                 placeholder="name@example.com"
                 className={
                   isDark
-                    ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4] text-left"
-                    : "w-full px-4 py-2.5 rounded-xl border bg-white border-[#98D8D0]/60 text-sm text-[#04222B] placeholder:text-[#04222B]/35 focus:outline-none focus:border-[#1D8B94] text-left"
+                    ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4] text-left"
+                    : "w-full px-4 py-2.5 rounded-xl border bg-white border-[#98D8D0]/60 text-base sm:text-sm text-[#04222B] placeholder:text-[#04222B]/35 focus:outline-none focus:border-[#1D8B94] text-left"
                 }
               />
             </div>
@@ -335,12 +345,12 @@ function LoginFormContent() {
                   <input
                     type="text"
                     value={slug}
-                    onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""))}
-                    placeholder="shaghayegh"
+                    onChange={(e) => setSlug(e.target.value.replace(/[^a-zA-Z0-9-]/g, ""))}
+                    placeholder="ali-rezaei"
                     className={
                       isDark
-                        ? "w-full px-3 py-2.5 bg-transparent text-sm text-white placeholder:text-white/35 focus:outline-none"
-                        : "w-full px-3 py-2.5 bg-transparent text-sm text-[#04222B] placeholder:text-[#04222B]/35 focus:outline-none"
+                        ? "w-full px-3 py-2.5 bg-transparent text-base sm:text-sm text-white placeholder:text-white/35 focus:outline-none"
+                        : "w-full px-3 py-2.5 bg-transparent text-base sm:text-sm text-[#04222B] placeholder:text-[#04222B]/35 focus:outline-none"
                     }
                   />
                 </div>
@@ -359,14 +369,20 @@ function LoginFormContent() {
                 placeholder="••••••••"
                 className={
                   isDark
-                    ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4] text-left"
-                    : "w-full px-4 py-2.5 rounded-xl border bg-white border-[#98D8D0]/60 text-sm text-[#04222B] placeholder:text-[#04222B]/35 focus:outline-none focus:border-[#1D8B94] text-left"
+                    ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4] text-left"
+                    : "w-full px-4 py-2.5 rounded-xl border bg-white border-[#98D8D0]/60 text-base sm:text-sm text-[#04222B] placeholder:text-[#04222B]/35 focus:outline-none focus:border-[#1D8B94] text-left"
                 }
               />
             </div>
 
             {errorMsg && (
-              <p className="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 px-3 py-2 rounded-xl">
+              <p
+                className={
+                  isDark
+                    ? "text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 px-3 py-2 rounded-xl"
+                    : "text-xs text-rose-700 bg-rose-500/10 border border-rose-500/25 px-3 py-2 rounded-xl"
+                }
+              >
                 {errorMsg}
               </p>
             )}
@@ -414,7 +430,7 @@ function LoginFormContent() {
 
 export default function LoginPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#04222B]" />}>
+    <Suspense fallback={<div className="min-h-screen bg-transparent" />}>
       <LoginFormContent />
     </Suspense>
   );

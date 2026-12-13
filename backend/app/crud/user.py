@@ -1,4 +1,5 @@
-from sqlalchemy import func, or_, select
+from datetime import datetime, timezone
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.security import get_password_hash
@@ -9,7 +10,7 @@ from app.schemas.user import UserCreate, UserDirectoryRead, UserUpdate
 
 
 def get_user_by_email(db: Session, email: str) -> User | None:
-    return db.scalar(select(User).where(User.email == email))
+    return db.scalar(select(User).where(func.lower(User.email) == email.lower().strip()))
 
 
 def get_user_by_slug(db: Session, slug: str) -> User | None:
@@ -17,7 +18,7 @@ def get_user_by_slug(db: Session, slug: str) -> User | None:
 
 
 def search_users(db: Session, query: str | None = None, limit: int = 50) -> list[User]:
-    """جستجوی فریلنسرها و کاربران فعال بر اساس نام، اسلاگ یا عنوان تخصصی."""
+    """جستجوی فریلنسرها و کاربران فعال بر اساس نام، اسلاگ، عنوان تخصصی یا عنوان خدمات فعال."""
     stmt = select(User).where(User.is_active == True)
     if query and query.strip():
         pattern = f"%{query.strip()}%"
@@ -26,6 +27,9 @@ def search_users(db: Session, query: str | None = None, limit: int = 50) -> list
                 User.full_name.ilike(pattern),
                 User.slug.ilike(pattern),
                 User.headline.ilike(pattern),
+                User.services.any(
+                    and_(Service.is_active == True, Service.title.ilike(pattern))
+                ),
             )
         )
     stmt = stmt.order_by(User.id.desc()).limit(limit)
@@ -59,6 +63,7 @@ def search_users_with_stats(
         .where(
             TimeSlot.user_id.in_(user_ids),
             TimeSlot.is_booked == False,
+            TimeSlot.start_time > datetime.now(timezone.utc),
             Service.is_active == True,
         )
         .group_by(TimeSlot.user_id)
@@ -82,13 +87,19 @@ def search_users_with_stats(
 
 def create_user(db: Session, user_in: UserCreate) -> User:
     db_user = User(
-        email=user_in.email,
+        email=str(user_in.email).lower().strip(),
         hashed_password=get_password_hash(user_in.password),
-        full_name=user_in.full_name,
+        full_name=user_in.full_name.strip(),
         slug=user_in.slug.lower().strip(),
-        headline=user_in.headline,
+        headline=user_in.headline.strip() if user_in.headline else None,
         bio=user_in.bio,
+        avatar_url=user_in.avatar_url,
         phone_number=user_in.phone_number,
+        birth_date=user_in.birth_date.strip() if user_in.birth_date else None,
+        province=user_in.province.strip() if user_in.province else None,
+        city=user_in.city.strip() if user_in.city else None,
+        education=user_in.education.strip() if user_in.education else None,
+        experience_years=user_in.experience_years,
     )
     db.add(db_user)
     db.commit()
@@ -101,7 +112,7 @@ def update_user(db: Session, user: User, user_in: UserUpdate) -> User:
     for field, value in update_data.items():
         if field == "slug" and isinstance(value, str):
             value = value.lower().strip()
-        elif field in ("full_name", "headline") and isinstance(value, str):
+        elif field in ("full_name", "headline", "province", "city", "education", "birth_date") and isinstance(value, str):
             value = value.strip()
         setattr(user, field, value)
     db.add(user)

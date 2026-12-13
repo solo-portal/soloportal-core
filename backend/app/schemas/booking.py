@@ -1,7 +1,9 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from app.schemas.service import _validate_meeting_link
 from app.schemas.time_slot import TimeSlotRead
+from app.schemas.user import _validate_phone_value
 
 
 class BookingCreate(BaseModel):
@@ -11,6 +13,19 @@ class BookingCreate(BaseModel):
     client_email: EmailStr
     client_phone: str = Field(..., min_length=5, max_length=30)
     notes: str | None = None
+
+    @field_validator("client_name", "client_phone", mode="before")
+    @classmethod
+    def strip_text(cls, v: object) -> object:
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator("client_phone")
+    @classmethod
+    def validate_client_phone(cls, v: str) -> str:
+        normalized = _validate_phone_value(v)
+        if not normalized:
+            raise ValueError("شماره موبایل باید معتبر و ۱۱ رقمی باشد (مثلاً 09123456789).")
+        return normalized
 
 
 class ClientAccountSummary(BaseModel):
@@ -24,6 +39,11 @@ class ClientAccountSummary(BaseModel):
 
 class BookingMeetingLinkUpdate(BaseModel):
     meeting_link: str | None = Field(default=None, max_length=500)
+
+    @field_validator("meeting_link")
+    @classmethod
+    def validate_link(cls, v: str | None) -> str | None:
+        return _validate_meeting_link(v)
 
 
 class BookingRead(BaseModel):

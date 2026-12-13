@@ -16,8 +16,8 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 @router.post("/login", response_model=TokenResponse)
 def login_access_token(form_data: LoginRequest, db: Session = Depends(get_db)):
-    # ۱. پیدا کردن کاربر با ایمیل
-    user = get_user_by_email(db, email=form_data.email)
+    # ۱. پیدا کردن کاربر با ایمیل (نرمال‌سازی حروف کوچک)
+    user = get_user_by_email(db, email=form_data.email.lower().strip())
 
     # ۲. بررسی وجود کاربر و صحت رمز عبور
     if not user or not verify_password(form_data.password, user.hashed_password):

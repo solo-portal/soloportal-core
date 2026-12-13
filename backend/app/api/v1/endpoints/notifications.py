@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user
@@ -24,7 +24,15 @@ def list_my_notifications(
         .limit(30)
     )
     items = list(db.scalars(stmt).all())
-    unread_count = sum(1 for item in items if not item.is_read)
+    unread_count = (
+        db.scalar(
+            select(func.count(Notification.id)).where(
+                Notification.user_id == current_user.id,
+                Notification.is_read == False,
+            )
+        )
+        or 0
+    )
     return {"items": items, "unread_count": unread_count}
 
 
