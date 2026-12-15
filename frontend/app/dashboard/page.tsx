@@ -111,6 +111,9 @@ interface BookingItem {
   meeting_link?: string | null;
   payment_status?: string;
   amount_paid?: number;
+  tracking_code?: string | null;
+  penalty_amount?: number;
+  refund_amount?: number;
   has_review?: boolean;
   host_name?: string;
   host_slug?: string;
@@ -312,6 +315,89 @@ export default function FreelancerDashboardPage() {
     } catch {
       return isoString;
     }
+  };
+
+  const getPaymentStatusMeta = (b: BookingItem) => {
+    const ps = (b.payment_status || "").toUpperCase();
+    const price = b.amount_paid ?? getServicePriceById(b.service_id, b.price);
+    if (ps === "FREE" || price === 0) {
+      return {
+        label: "رایگان",
+        tone: "neutral" as const,
+      };
+    }
+    if (ps === "RELEASED") {
+      return {
+        label: "آزادشده (قابل تسویه) ✓",
+        tone: "emerald" as const,
+      };
+    }
+    if (ps === "REFUND_PENDING") {
+      return {
+        label: "در صف عودت وجه",
+        tone: "amber" as const,
+      };
+    }
+    if (ps === "REFUNDED") {
+      return {
+        label: "عودت داده‌شده به کارت",
+        tone: "slate" as const,
+      };
+    }
+    if (ps === "PAID" || ps === "PAID_HELD") {
+      return {
+        label: "امانت نزد پلتفرم ✓",
+        tone: "emerald" as const,
+      };
+    }
+    return {
+      label: "در انتظار تایید واریز",
+      tone: "amber" as const,
+    };
+  };
+
+  const calculateCancellationFinancials = (booking: BookingItem, mode: "host" | "client") => {
+    const totalAmount = booking.amount_paid ?? getServicePriceById(booking.service_id, booking.price);
+    const ps = (booking.payment_status || "").toUpperCase();
+    const isPaid = ps === "PAID" || ps === "PAID_HELD";
+    if (!isPaid || totalAmount <= 0) {
+      return {
+        isPaid: false,
+        totalAmount,
+        hoursRemaining: 0,
+        penaltyPercent: 0,
+        penaltyAmount: 0,
+        refundAmount: 0,
+      };
+    }
+
+    const startMs = new Date(booking.start_time).getTime();
+    const hoursRemaining = Math.max(0, (startMs - Date.now()) / (1000 * 60 * 60));
+
+    // لغو توسط متخصص در هر زمانی بدون جریمه برای مراجع (۱۰۰٪ عودت)
+    if (mode === "host") {
+      return {
+        isPaid: true,
+        totalAmount,
+        hoursRemaining,
+        penaltyPercent: 0,
+        penaltyAmount: 0,
+        refundAmount: totalAmount,
+      };
+    }
+
+    // لغو توسط مراجع: بیش از ۲۴ ساعت ۱۰٪ جریمه | کمتر از ۲۴ ساعت ۵۰٪ جریمه
+    const penaltyPercent = hoursRemaining >= 24 ? 10 : 50;
+    const penaltyAmount = Math.round((totalAmount * penaltyPercent) / 100);
+    const refundAmount = Math.max(0, totalAmount - penaltyAmount);
+    return {
+      isPaid: true,
+      totalAmount,
+      hoursRemaining,
+      penaltyPercent,
+      penaltyAmount,
+      refundAmount,
+    };
   };
 
   const loadDashboardData = useCallback(async () => {
@@ -1382,8 +1468,12 @@ export default function FreelancerDashboardPage() {
         .trim()
         .toLowerCase();
       const isActive = b.status === "confirmed" || b.status.startsWith("cancel_pending_");
+      const normalizedPayStatus = (b.payment_status || "").toUpperCase();
       const paidAmount =
-        isActive && b.payment_status === "PAID"
+        isActive &&
+        (normalizedPayStatus === "PAID" ||
+          normalizedPayStatus === "PAID_HELD" ||
+          normalizedPayStatus === "RELEASED")
           ? b.amount_paid ?? getServicePriceById(b.service_id, b.price)
           : 0;
 
@@ -2233,15 +2323,29 @@ export default function FreelancerDashboardPage() {
                           <td className="py-3.5 px-2">
                             <div className="flex flex-col items-start gap-1">
                               {renderBookingStatusBadge(b.status)}
-                              {b.payment_status === "PAID" ? (
-                                <span className={isDark ? "text-[10px] text-emerald-400 font-semibold" : "text-[10px] text-emerald-700 font-semibold"}>
-                                  پرداخت‌شده ✓
-                                </span>
-                              ) : b.payment_status === "PENDING" && b.status !== "cancelled" ? (
-                                <span className={isDark ? "text-[10px] text-amber-400 font-semibold" : "text-[10px] text-amber-700 font-semibold"}>
-                                  در انتظار پرداخت
-                                </span>
-                              ) : null}
+                              {(() => {
+                                const payMeta = getPaymentStatusMeta(b);
+                                if (payMeta.tone === "neutral") return null;
+                                return (
+                                  <span
+                                    className={
+                                      payMeta.tone === "emerald"
+                                        ? isDark
+                                          ? "text-[10px] text-emerald-400 font-semibold"
+                                          : "text-[10px] text-emerald-700 font-semibold"
+                                        : payMeta.tone === "amber"
+                                        ? isDark
+                                          ? "text-[10px] text-amber-400 font-semibold"
+                                          : "text-[10px] text-amber-700 font-semibold"
+                                        : isDark
+                                        ? "text-[10px] text-slate-300 font-semibold"
+                                        : "text-[10px] text-slate-600 font-semibold"
+                                    }
+                                  >
+                                    {payMeta.label}
+                                  </span>
+                                );
+                              })()}
                             </div>
                           </td>
                           <td className="py-3.5 px-2">
@@ -2417,15 +2521,29 @@ export default function FreelancerDashboardPage() {
                           <td className="py-3.5 px-2" title={formatPrice(b.price)}>
                             <div className="flex flex-col gap-0.5">
                               <span>{formatPrice(b.price)}</span>
-                              {b.payment_status === "PAID" ? (
-                                <span className={isDark ? "text-[10px] text-emerald-400 font-semibold" : "text-[10px] text-emerald-700 font-semibold"}>
-                                  پرداخت‌شده ✓
-                                </span>
-                              ) : b.payment_status === "PENDING" && b.status !== "cancelled" ? (
-                                <span className={isDark ? "text-[10px] text-amber-400 font-semibold" : "text-[10px] text-amber-700 font-semibold"}>
-                                  در انتظار پرداخت
-                                </span>
-                              ) : null}
+                              {(() => {
+                                const payMeta = getPaymentStatusMeta(b);
+                                if (payMeta.tone === "neutral") return null;
+                                return (
+                                  <span
+                                    className={
+                                      payMeta.tone === "emerald"
+                                        ? isDark
+                                          ? "text-[10px] text-emerald-400 font-semibold"
+                                          : "text-[10px] text-emerald-700 font-semibold"
+                                        : payMeta.tone === "amber"
+                                        ? isDark
+                                          ? "text-[10px] text-amber-400 font-semibold"
+                                          : "text-[10px] text-amber-700 font-semibold"
+                                        : isDark
+                                        ? "text-[10px] text-slate-300 font-semibold"
+                                        : "text-[10px] text-slate-600 font-semibold"
+                                    }
+                                  >
+                                    {payMeta.label}
+                                  </span>
+                                );
+                              })()}
                             </div>
                           </td>
                           <td className="py-3.5 px-2 truncate" title={formatDateTime(b.start_time)}>
@@ -2443,7 +2561,7 @@ export default function FreelancerDashboardPage() {
                                   onClick={() => handlePayMyBookingSandbox(b.id)}
                                   className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white cursor-pointer transition"
                                 >
-                                  {busyBookingId === b.id ? "در حال پردازش..." : "پرداخت (آزمایشی)"}
+                                  {busyBookingId === b.id ? "در حال پردازش..." : "تایید پرداخت کارت‌به‌کارت"}
                                 </button>
                               )}
                               {b.meeting_link && b.status !== "cancelled" && b.payment_status !== "PENDING" && (
@@ -4278,26 +4396,38 @@ export default function FreelancerDashboardPage() {
                 <div className="min-w-0">{renderBookingStatusBadge(selectedBooking.status)}</div>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="opacity-70 shrink-0">وضعیت پرداخت:</span>
-                <strong
-                  className={`min-w-0 break-words text-left ${
-                    selectedBooking.payment_status === "PAID" ||
-                    selectedBooking.payment_status === "FREE"
-                      ? isDark
-                        ? "text-emerald-400"
-                        : "text-emerald-700"
-                      : isDark
-                      ? "text-amber-400"
-                      : "text-amber-700"
-                  }`}
-                >
-                  {selectedBooking.payment_status === "PAID"
-                    ? "پرداخت‌شده ✓"
-                    : selectedBooking.payment_status === "PENDING"
-                    ? "در انتظار پرداخت"
-                    : "رایگان"}
-                </strong>
+                <span className="opacity-70 shrink-0">وضعیت مالی:</span>
+                {(() => {
+                  const payMeta = getPaymentStatusMeta(selectedBooking);
+                  return (
+                    <strong
+                      className={`min-w-0 break-words text-left ${
+                        payMeta.tone === "emerald" || payMeta.tone === "neutral"
+                          ? isDark
+                            ? "text-emerald-400"
+                            : "text-emerald-700"
+                          : payMeta.tone === "amber"
+                          ? isDark
+                            ? "text-amber-400"
+                            : "text-amber-700"
+                          : isDark
+                          ? "text-slate-300"
+                          : "text-slate-700"
+                      }`}
+                    >
+                      {payMeta.label}
+                    </strong>
+                  );
+                })()}
               </div>
+              {selectedBooking.tracking_code && (
+                <div className="flex justify-between gap-2">
+                  <span className="opacity-70 shrink-0">کد پیگیری کارت‌به‌کارت:</span>
+                  <strong dir="ltr" className="min-w-0 break-words text-left font-mono">
+                    {selectedBooking.tracking_code}
+                  </strong>
+                </div>
+              )}
               {selectedBooking.notes && (
                 <div className="pt-2">
                   <span className="opacity-70 block mb-1">توضیحات مراجع:</span>
@@ -4488,8 +4618,51 @@ export default function FreelancerDashboardPage() {
               )}
             </div>
 
+            {(() => {
+              const fin = calculateCancellationFinancials(
+                bookingToCancel.booking,
+                bookingToCancel.mode
+              );
+              if (!fin.isPaid) return null;
+              return (
+                <div
+                  className={
+                    isDark
+                      ? "p-3.5 rounded-2xl bg-amber-500/10 border border-amber-400/25 text-xs space-y-1.5"
+                      : "p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs space-y-1.5"
+                  }
+                >
+                  <div className="font-bold text-amber-400">
+                    محاسبه مالی و جریمه لغو (تسویه از حساب واسط):
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="opacity-75">مبلغ واریز‌شده (امانت):</span>
+                    <strong>{formatPrice(fin.totalAmount)}</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="opacity-75">
+                      {bookingToCancel.mode === "host"
+                        ? "جریمه لغو (لغو توسط متخصص):"
+                        : fin.hoursRemaining >= 24
+                        ? "جریمه لغو (بیش از ۲۴ ساعت تا جلسه - ۱۰٪):"
+                        : "جریمه لغو (کمتر از ۲۴ ساعت تا جلسه - ۵۰٪):"}
+                    </span>
+                    <strong className={isDark ? "text-rose-400" : "text-rose-700"}>
+                      {fin.penaltyAmount === 0 ? "بدون جریمه" : formatPrice(fin.penaltyAmount)}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between pt-1.5 border-t border-current/10">
+                    <span className="opacity-85 font-semibold">مبلغ قابل عودت به کارت مراجع:</span>
+                    <strong className={isDark ? "text-emerald-400" : "text-emerald-700"}>
+                      {formatPrice(fin.refundAmount)}
+                    </strong>
+                  </div>
+                </div>
+              );
+            })()}
+
             <p className="text-[11px] opacity-75 leading-relaxed">
-              با ثبت درخواست لغو، وضعیت نوبت به «در انتظار تایید لغو» تغییر می‌کند و تا زمان تایید طرف مقابل، بازه زمانی آزاد نمی‌شود. تا قبل از تایید، امکان «انصراف از لغو» خواهید داشت.
+              با ثبت درخواست لغو، وضعیت نوبت به «در انتظار تایید لغو» تغییر می‌کند و تا زمان تایید طرف مقابل، بازه زمانی آزاد نمی‌شود. پس از تایید، مبلغ قابل عودت از حساب واسط به کارت مراجع بازگردانده می‌شود.
             </p>
 
             {modalError && (

@@ -9,6 +9,12 @@ const toEnglishDigits = (val: string) =>
     .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
     .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
 
+// اطلاعات حساب واسط پلتفرم جهت واریز کارت‌به‌کارت (قابل تنظیم از متغیرهای محیطی)
+const PLATFORM_CARD_NUMBER =
+  process.env.NEXT_PUBLIC_PLATFORM_CARD_NUMBER || "6037-9975-9912-3456";
+const PLATFORM_CARD_HOLDER =
+  process.env.NEXT_PUBLIC_PLATFORM_CARD_HOLDER || "حساب واسط پلتفرم سولوپورتال";
+
 interface FreelancerProfile {
   id: number;
   full_name: string;
@@ -97,12 +103,15 @@ export default function DynamicBookingPage() {
   // مودال الزام به لاگین
   const [showAuthModal, setShowAuthModal] = useState<boolean>(false);
 
-  // نتیجه تایید نهایی و درگاه آزمایشی
+  // نتیجه تایید نهایی و پرداخت کارت‌به‌کارت (حساب واسط)
   const [confirmedBookingId, setConfirmedBookingId] = useState<number | null>(null);
   const [confirmedSlotSnapshot, setConfirmedSlotSnapshot] = useState<TimeSlotOption | null>(null);
   const [confirmedMeetingLink, setConfirmedMeetingLink] = useState<string>("");
   const [confirmedPaymentStatus, setConfirmedPaymentStatus] = useState<string>("");
+  const [confirmedTrackingCode, setConfirmedTrackingCode] = useState<string>("");
   const [pendingPaymentBookingId, setPendingPaymentBookingId] = useState<number | null>(null);
+  const [transferTrackingCode, setTransferTrackingCode] = useState<string>("");
+  const [isCardCopied, setIsCardCopied] = useState<boolean>(false);
   const [isProcessingPayment, setIsProcessingPayment] = useState<boolean>(false);
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false);
 
@@ -212,7 +221,9 @@ export default function DynamicBookingPage() {
       setConfirmedSlotSnapshot(null);
       setConfirmedMeetingLink("");
       setConfirmedPaymentStatus("");
+      setConfirmedTrackingCode("");
       setPendingPaymentBookingId(null);
+      setTransferTrackingCode("");
       setNotes("");
       setFormError("");
     }
@@ -380,6 +391,16 @@ export default function DynamicBookingPage() {
         (loggedInUser.slug && loggedInUser.slug === freelancer.slug))
   );
 
+  const handleCopyCardNumber = async () => {
+    try {
+      await navigator.clipboard.writeText(PLATFORM_CARD_NUMBER.replace(/-/g, ""));
+      setIsCardCopied(true);
+      setTimeout(() => setIsCardCopied(false), 2000);
+    } catch {
+      setFormError("کپی خودکار انجام نشد؛ لطفاً شماره کارت را دستی کپی کنید.");
+    }
+  };
+
   const handleConfirmBooking = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError("");
@@ -431,7 +452,8 @@ export default function DynamicBookingPage() {
       setConfirmedMeetingLink(created.meeting_link || "");
 
       if (created.payment_status === "PENDING") {
-        // اسلات تا زمان تکمیل پرداخت در فرم پس‌زمینه باقی می‌ماند تا باکس خطای زرد نشان داده نشود
+        // اسلات تا زمان ثبت کد پیگیری کارت‌به‌کارت در فرم پس‌زمینه باقی می‌ماند
+        setTransferTrackingCode("");
         setPendingPaymentBookingId(created.id);
       } else {
         setSlots((prev) => prev.filter((s) => s.id !== selectedSlot.id));
@@ -456,17 +478,35 @@ export default function DynamicBookingPage() {
     }
   };
 
-  const handleSandboxPaySuccess = async () => {
+  const handleCardTransferSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     if (!pendingPaymentBookingId) return;
+
+    const cleanedTracking = toEnglishDigits(transferTrackingCode)
+      .replace(/\s+/g, "")
+      .trim();
+
+    if (cleanedTracking.length < 4) {
+      setFormError("لطفاً کد پیگیری یا شماره ارجاع بانکی (حداقل ۴ رقم) را وارد کنید.");
+      return;
+    }
+
     setIsProcessingPayment(true);
     setFormError("");
     try {
       const paid = await apiRequest<BookingResponse>(
         `/bookings/${pendingPaymentBookingId}/pay`,
-        { method: "POST" },
+        {
+          method: "POST",
+          body: JSON.stringify({
+            tracking_code: cleanedTracking,
+            payment_method: "CARD_TO_CARD",
+          }),
+        },
         true
       );
-      setConfirmedPaymentStatus("PAID");
+      setConfirmedPaymentStatus(paid.payment_status || "PAID_HELD");
+      setConfirmedTrackingCode(cleanedTracking);
       setConfirmedMeetingLink(paid.meeting_link || "");
       setSlots((prev) => prev.filter((s) => s.id !== (confirmedSlotSnapshot?.id ?? selectedSlotId)));
       setConfirmedBookingId(pendingPaymentBookingId);
@@ -479,14 +519,14 @@ export default function DynamicBookingPage() {
         setShowAuthModal(true);
       }
       setFormError(
-        err instanceof Error ? err.message : "خطا در تایید پرداخت آزمایشی."
+        err instanceof Error ? err.message : "خطا در ثبت اطلاعات واریز کارت‌به‌کارت."
       );
     } finally {
       setIsProcessingPayment(false);
     }
   };
 
-  const handleSandboxPayCancel = async () => {
+  const handleCardTransferCancel = async () => {
     if (!pendingPaymentBookingId) return;
     setIsProcessingPayment(true);
     setFormError("");
@@ -495,7 +535,8 @@ export default function DynamicBookingPage() {
       await fetchAvailableSlots();
       setPendingPaymentBookingId(null);
       setConfirmedSlotSnapshot(null);
-      setFormError("پرداخت در درگاه آزمایشی لغو شد و نوبت ثبت نگردید.");
+      setTransferTrackingCode("");
+      setFormError("پرداخت کارت‌به‌کارت لغو شد و نوبت ثبت نگردید.");
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 401) {
         setPendingPaymentBookingId(null);
@@ -516,7 +557,9 @@ export default function DynamicBookingPage() {
     setConfirmedSlotSnapshot(null);
     setConfirmedMeetingLink("");
     setConfirmedPaymentStatus("");
+    setConfirmedTrackingCode("");
     setPendingPaymentBookingId(null);
+    setTransferTrackingCode("");
     setStep(1);
     setSelectedSlotId(null);
     setNotes("");
@@ -888,7 +931,7 @@ export default function DynamicBookingPage() {
               )}
             </div>
 
-            {/* نوار مراحل ۳ گانه (بدون امکان پرش بدون تکمیل مرحله قبل) */}
+            {/* نوار مراحل ۳ گانه */}
             {confirmedBookingId === null && (
               <div
                 className={
@@ -1307,6 +1350,24 @@ export default function DynamicBookingPage() {
                   />
                 </div>
 
+                {selectedService.price > 0 && (
+                  <div
+                    className={
+                      isDark
+                        ? "p-3.5 rounded-2xl bg-white/5 border border-white/10 text-[11px] text-[#E2F4F0]/80 leading-relaxed space-y-1"
+                        : "p-3.5 rounded-2xl bg-[#F2F8F6] border border-[#98D8D0]/50 text-[11px] text-[#0A3D4A] leading-relaxed space-y-1"
+                    }
+                  >
+                    <p className="font-bold">نحوه پرداخت و قوانین لغو جلسه:</p>
+                    <p>
+                      • مبلغ جلسه ({formatPrice(selectedService.price)}) به حساب واسط سولوپورتال واریز شده و تا پایان جلسه نزد پلتفرم امانت می‌ماند.
+                    </p>
+                    <p>
+                      • در صورت لغو توسط مراجع بیش از ۲۴ ساعت مانده به جلسه ۱۰٪ جریمه و کمتر از ۲۴ ساعت ۵۰٪ جریمه کسر و مابقی عودت داده می‌شود.
+                    </p>
+                  </div>
+                )}
+
                 {formError && (
                   <p
                     className={
@@ -1337,7 +1398,13 @@ export default function DynamicBookingPage() {
                     disabled={isSubmitting || isOwnerPreview}
                     className="px-6 sm:px-7 py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] disabled:opacity-60 text-white shadow-lg cursor-pointer transition"
                   >
-                    {isOwnerPreview ? "ثبت نوبت (در پیش‌نمایش غیرفعال)" : isSubmitting ? "در حال ثبت نهایی..." : "تایید و ثبت نهایی نوبت ✓"}
+                    {isOwnerPreview
+                      ? "ثبت نوبت (در پیش‌نمایش غیرفعال)"
+                      : isSubmitting
+                      ? "در حال ثبت اولیه..."
+                      : selectedService.price > 0
+                      ? "ادامه و پرداخت کارت‌به‌کارت ←"
+                      : "تایید و ثبت نهایی نوبت ✓"}
                   </button>
                 </div>
               </form>
@@ -1395,11 +1462,19 @@ export default function DynamicBookingPage() {
                     <span className="opacity-75">مبلغ:</span>
                     <strong>{formatPrice(selectedService.price)}</strong>
                   </div>
+                  {confirmedTrackingCode && (
+                    <div className="flex justify-between">
+                      <span className="opacity-75">کد پیگیری کارت‌به‌کارت:</span>
+                      <strong dir="ltr">{confirmedTrackingCode}</strong>
+                    </div>
+                  )}
                   <div className="flex justify-between">
-                    <span className="opacity-75">وضعیت پرداخت:</span>
+                    <span className="opacity-75">وضعیت مالی:</span>
                     <strong
                       className={
-                        confirmedPaymentStatus === "PAID" || confirmedPaymentStatus === "FREE"
+                        confirmedPaymentStatus === "PAID" ||
+                        confirmedPaymentStatus === "PAID_HELD" ||
+                        confirmedPaymentStatus === "FREE"
                           ? isDark
                             ? "text-emerald-400"
                             : "text-emerald-700"
@@ -1408,11 +1483,11 @@ export default function DynamicBookingPage() {
                           : "text-amber-700"
                       }
                     >
-                      {confirmedPaymentStatus === "PAID"
-                        ? "پرداخت‌شده ✓"
+                      {confirmedPaymentStatus === "PAID" || confirmedPaymentStatus === "PAID_HELD"
+                        ? "واریز ثبت شد (امانت نزد پلتفرم) ✓"
                         : confirmedPaymentStatus === "FREE" || selectedService.price === 0
                         ? "رایگان"
-                        : "در انتظار پرداخت"}
+                        : "در انتظار تایید واریز"}
                     </strong>
                   </div>
                   {confirmedMeetingLink && (
@@ -1588,45 +1663,80 @@ export default function DynamicBookingPage() {
         </div>
       )}
 
-      {/* مودال درگاه پرداخت آزمایشی (Sandbox) */}
+      {/* مودال پرداخت کارت‌به‌کارت (حساب واسط پلتفرم) */}
       {pendingPaymentBookingId !== null && selectedService && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div
+          <form
             role="dialog"
             aria-modal="true"
+            onSubmit={handleCardTransferSubmit}
             className={
               isDark
-                ? "max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border bg-[#04222B] border-white/20 space-y-5 shadow-2xl text-right"
-                : "max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border bg-white border-[#98D8D0] space-y-5 shadow-2xl text-right"
+                ? "max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border bg-[#04222B] border-white/20 space-y-4 shadow-2xl text-right"
+                : "max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border bg-white border-[#98D8D0] space-y-4 shadow-2xl text-right"
             }
           >
             <div className="flex items-center justify-between border-b pb-3 border-current/10">
               <div>
-                <h3 className="text-base font-extrabold">درگاه پرداخت آزمایشی (Sandbox)</h3>
+                <h3 className="text-base font-extrabold">پرداخت کارت‌به‌کارت (حساب واسط)</h3>
                 <p className="text-[11px] opacity-70 mt-0.5">
-                  شبیه‌سازی پرداخت آنلاین پیش از تایید نهایی نوبت
+                  مبلغ تا زمان برگزاری جلسه نزد پلتفرم امانت می‌ماند
                 </p>
               </div>
               <span
                 className={
                   isDark
-                    ? "text-[11px] px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-400 font-bold"
-                    : "text-[11px] px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-700 font-bold"
+                    ? "text-[11px] px-2.5 py-1 rounded-full bg-[#1D8B94]/25 text-[#98D8D0] font-bold"
+                    : "text-[11px] px-2.5 py-1 rounded-full bg-[#1D8B94]/10 text-[#1D8B94] font-bold"
                 }
               >
-                آزمایشی
+                حساب واسط
               </span>
             </div>
 
+            {/* باکس شماره کارت واسط پلتفرم */}
             <div
               className={
                 isDark
-                  ? "p-4 rounded-2xl bg-white/5 border border-white/10 text-xs space-y-2"
-                  : "p-4 rounded-2xl bg-[#F2F8F6] border border-[#98D8D0]/40 text-xs space-y-2"
+                  ? "p-4 rounded-2xl bg-[#1D8B94]/20 border border-[#4FB8B4]/35 space-y-2.5"
+                  : "p-4 rounded-2xl bg-[#E2F4F0] border border-[#1D8B94]/30 space-y-2.5"
+              }
+            >
+              <div className="flex items-center justify-between text-[11px] opacity-80">
+                <span>شماره کارت جهت واریز:</span>
+                <span>{PLATFORM_CARD_HOLDER}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  dir="ltr"
+                  className={
+                    isDark
+                      ? "font-mono text-base sm:text-lg font-extrabold tracking-wider text-white"
+                      : "font-mono text-base sm:text-lg font-extrabold tracking-wider text-[#04222B]"
+                  }
+                >
+                  {PLATFORM_CARD_NUMBER}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyCardNumber}
+                  className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] text-white cursor-pointer transition shrink-0"
+                >
+                  {isCardCopied ? "کپی شد ✓" : "کپی کارت"}
+                </button>
+              </div>
+            </div>
+
+            {/* خلاصه سفارش و مبلغ */}
+            <div
+              className={
+                isDark
+                  ? "p-3.5 rounded-2xl bg-white/5 border border-white/10 text-xs space-y-2"
+                  : "p-3.5 rounded-2xl bg-[#F2F8F6] border border-[#98D8D0]/40 text-xs space-y-2"
               }
             >
               <div className="flex justify-between gap-2">
-                <span className="opacity-70 shrink-0">کد پیگیری:</span>
+                <span className="opacity-70 shrink-0">کد رزرو:</span>
                 <strong dir="ltr">SP-{pendingPaymentBookingId}</strong>
               </div>
               <div className="flex justify-between gap-2">
@@ -1638,10 +1748,38 @@ export default function DynamicBookingPage() {
                 <strong className="min-w-0 break-words text-left">{selectedService.title}</strong>
               </div>
               <div className="flex justify-between gap-2 pt-2 border-t border-current/10">
-                <span className="opacity-70 shrink-0">مبلغ قابل پرداخت:</span>
-                <strong className={isDark ? "text-sm text-[#4FB8B4]" : "text-sm text-[#1D8B94]"}>{formatPrice(selectedService.price)}</strong>
+                <span className="opacity-70 shrink-0">مبلغ قابل واریز:</span>
+                <strong className={isDark ? "text-sm text-[#4FB8B4]" : "text-sm text-[#1D8B94]"}>
+                  {formatPrice(selectedService.price)}
+                </strong>
               </div>
             </div>
+
+            {/* ورودی کد پیگیری تراکنش */}
+            <div>
+              <label className="block text-xs font-semibold mb-1.5">
+                کد پیگیری / شماره ارجاع بانکی *
+              </label>
+              <input
+                type="text"
+                dir="ltr"
+                value={transferTrackingCode}
+                onChange={(e) =>
+                  setTransferTrackingCode(e.target.value.replace(/[^0-9۰-۹٠-٩a-zA-Z\-]/g, ""))
+                }
+                placeholder="مثلاً: 48291045"
+                className={
+                  isDark
+                    ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4] text-left font-mono"
+                    : "w-full px-4 py-2.5 rounded-xl border bg-white border-[#98D8D0]/60 text-base sm:text-sm text-[#04222B] placeholder:text-[#04222B]/35 focus:outline-none focus:border-[#1D8B94] text-left font-mono"
+                }
+              />
+            </div>
+
+            {/* یادآوری قوانین جریمه پلکانی */}
+            <p className="text-[11px] opacity-75 leading-relaxed">
+              قانون لغو: لغو تا ۲۴ ساعت مانده به جلسه با کسر ۱۰٪ جریمه و کمتر از ۲۴ ساعت با کسر ۵۰٪ جریمه انجام می‌شود.
+            </p>
 
             {formError && (
               <p
@@ -1655,29 +1793,28 @@ export default function DynamicBookingPage() {
               </p>
             )}
 
-            <div className="flex flex-col sm:flex-row items-center justify-end gap-2.5">
+            <div className="flex flex-col sm:flex-row items-center justify-end gap-2.5 pt-1">
               <button
                 type="button"
                 disabled={isProcessingPayment}
-                onClick={handleSandboxPayCancel}
+                onClick={handleCardTransferCancel}
                 className={
                   isDark
                     ? "w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-semibold bg-rose-500/15 hover:bg-rose-500 text-rose-300 hover:text-white cursor-pointer transition"
                     : "w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500 text-rose-600 hover:text-white cursor-pointer transition"
                 }
               >
-                انصراف از پرداخت
+                انصراف از رزرو
               </button>
               <button
-                type="button"
+                type="submit"
                 disabled={isProcessingPayment}
-                onClick={handleSandboxPaySuccess}
                 className="w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white cursor-pointer transition shadow-md"
               >
-                {isProcessingPayment ? "در حال پردازش..." : "پرداخت موفق (آزمایشی) ✓"}
+                {isProcessingPayment ? "در حال ثبت واریز..." : "ثبت کد پیگیری و تایید رزرو ✓"}
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
 
