@@ -17,6 +17,11 @@ const toEnglishDigits = (val: string) =>
 const getLocalDateIso = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
+const PLATFORM_CARD_NUMBER =
+  process.env.NEXT_PUBLIC_PLATFORM_CARD_NUMBER || "6037-9975-9912-3456";
+const PLATFORM_CARD_HOLDER =
+  process.env.NEXT_PUBLIC_PLATFORM_CARD_HOLDER || "حساب واسط پلتفرم سولوپورتال";
+
 type DashboardTab =
   | "overview"
   | "bookings"
@@ -40,6 +45,8 @@ interface UserProfile {
   city?: string | null;
   education?: string | null;
   experience_years?: number | null;
+  bank_card_number?: string | null;
+  bank_card_holder?: string | null;
 }
 
 const IRAN_PROVINCES = [
@@ -200,6 +207,8 @@ export default function FreelancerDashboardPage() {
   const [profileCity, setProfileCity] = useState<string>("");
   const [profileEducation, setProfileEducation] = useState<string>("");
   const [profileExperienceYears, setProfileExperienceYears] = useState<string>("");
+  const [profileBankCardNumber, setProfileBankCardNumber] = useState<string>("");
+  const [profileBankCardHolder, setProfileBankCardHolder] = useState<string>("");
   const [isSavingProfile, setIsSavingProfile] = useState<boolean>(false);
   const [profileMessage, setProfileMessage] = useState<string>("");
   const [profileError, setProfileError] = useState<string>("");
@@ -249,6 +258,9 @@ export default function FreelancerDashboardPage() {
   } | null>(null);
   const [isDeletingHistory, setIsDeletingHistory] = useState<boolean>(false);
   const [busyBookingId, setBusyBookingId] = useState<number | null>(null);
+  const [bookingToPay, setBookingToPay] = useState<BookingItem | null>(null);
+  const [dashboardTrackingCode, setDashboardTrackingCode] = useState<string>("");
+  const [isDashboardCardCopied, setIsDashboardCardCopied] = useState<boolean>(false);
 
   // وضعیت‌های مدیریت خدمات
   const [services, setServices] = useState<DashboardService[]>([]);
@@ -445,6 +457,12 @@ export default function FreelancerDashboardPage() {
           ? String(me.experience_years)
           : ""
       );
+      const savedCardNum =
+        me.bank_card_number || localStorage.getItem("soloportal_bank_card_number") || "";
+      const savedCardHolder =
+        me.bank_card_holder || localStorage.getItem("soloportal_bank_card_holder") || "";
+      setProfileBankCardNumber(savedCardNum);
+      setProfileBankCardHolder(savedCardHolder);
 
       localStorage.setItem(
         "soloportal_demo_user",
@@ -834,6 +852,19 @@ export default function FreelancerDashboardPage() {
       return;
     }
 
+    const rawCardDigits = toEnglishDigits(profileBankCardNumber).replace(/\D/g, "");
+    if (rawCardDigits && rawCardDigits.length !== 16) {
+      setProfileError("شماره کارت بانکی جهت تسویه باید دقیقاً ۱۶ رقم باشد.");
+      return;
+    }
+    if (rawCardDigits && !profileBankCardHolder.trim()) {
+      setProfileError("لطفاً نام صاحب حساب بانکی را نیز وارد کنید.");
+      return;
+    }
+    const formattedCard = rawCardDigits
+      ? rawCardDigits.replace(/(\d{4})(?=\d)/g, "$1-")
+      : null;
+
     setIsSavingProfile(true);
     setProfileMessage("");
     setApiError("");
@@ -857,6 +888,8 @@ export default function FreelancerDashboardPage() {
             experience_years: profileExperienceYears.trim()
               ? Math.min(70, Math.max(0, Number(profileExperienceYears)))
               : null,
+            bank_card_number: formattedCard,
+            bank_card_holder: profileBankCardHolder.trim() || null,
           }),
         },
         true
@@ -880,6 +913,20 @@ export default function FreelancerDashboardPage() {
           ? String(updated.experience_years)
           : ""
       );
+      const finalCard = updated.bank_card_number ?? formattedCard ?? "";
+      const finalHolder = updated.bank_card_holder ?? profileBankCardHolder.trim() ?? "";
+      setProfileBankCardNumber(finalCard);
+      setProfileBankCardHolder(finalHolder);
+      if (finalCard) {
+        localStorage.setItem("soloportal_bank_card_number", finalCard);
+      } else {
+        localStorage.removeItem("soloportal_bank_card_number");
+      }
+      if (finalHolder) {
+        localStorage.setItem("soloportal_bank_card_holder", finalHolder);
+      } else {
+        localStorage.removeItem("soloportal_bank_card_holder");
+      }
 
       let existing: Record<string, unknown> = {};
       try {
@@ -1133,29 +1180,63 @@ export default function FreelancerDashboardPage() {
     }
   };
 
-  const handlePayMyBookingSandbox = async (bookingId: number) => {
-    setBusyBookingId(bookingId);
+  const handleCopyDashboardCardNumber = async () => {
+    try {
+      await navigator.clipboard.writeText(PLATFORM_CARD_NUMBER.replace(/-/g, ""));
+      setIsDashboardCardCopied(true);
+      setTimeout(() => setIsDashboardCardCopied(false), 2000);
+    } catch {
+      setModalError("کپی خودکار انجام نشد؛ لطفاً شماره کارت را دستی کپی کنید.");
+    }
+  };
+
+  const handleSubmitDashboardCardPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bookingToPay) return;
+
+    const cleanedTracking = toEnglishDigits(dashboardTrackingCode)
+      .replace(/\s+/g, "")
+      .trim();
+
+    if (cleanedTracking.length < 4) {
+      setModalError("لطفاً کد پیگیری یا شماره ارجاع بانکی (حداقل ۴ رقم) را وارد کنید.");
+      return;
+    }
+
+    setBusyBookingId(bookingToPay.id);
+    setModalError("");
     setApiError("");
     try {
       const updated = await apiRequest<BookingItem>(
-        `/bookings/${bookingId}/pay`,
-        { method: "POST" },
+        `/bookings/${bookingToPay.id}/pay`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            tracking_code: cleanedTracking,
+            payment_method: "CARD_TO_CARD",
+          }),
+        },
         true
       );
       setMyBookings((prev) =>
         prev.map((item) =>
-          item.id === bookingId
+          item.id === bookingToPay.id
             ? {
                 ...item,
-                payment_status: updated.payment_status || "PAID",
+                payment_status: updated.payment_status || "PAID_HELD",
                 amount_paid: updated.amount_paid ?? item.price,
+                tracking_code: cleanedTracking,
                 meeting_link: updated.meeting_link ?? item.meeting_link,
               }
             : item
         )
       );
+      setBookingToPay(null);
+      setDashboardTrackingCode("");
     } catch (err: unknown) {
-      setApiError(err instanceof Error ? err.message : "خطا در پرداخت آزمایشی نوبت");
+      setModalError(
+        err instanceof Error ? err.message : "خطا در ثبت اطلاعات واریز کارت‌به‌کارت"
+      );
     } finally {
       setBusyBookingId(null);
     }
@@ -2558,10 +2639,15 @@ export default function FreelancerDashboardPage() {
                                 <button
                                   type="button"
                                   disabled={busyBookingId === b.id}
-                                  onClick={() => handlePayMyBookingSandbox(b.id)}
+                                  onClick={() => {
+                                    setModalError("");
+                                    setDashboardTrackingCode("");
+                                    setIsDashboardCardCopied(false);
+                                    setBookingToPay(b);
+                                  }}
                                   className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white cursor-pointer transition"
                                 >
-                                  {busyBookingId === b.id ? "در حال پردازش..." : "تایید پرداخت کارت‌به‌کارت"}
+                                  ثبت پرداخت کارت‌به‌کارت
                                 </button>
                               )}
                               {b.meeting_link && b.status !== "cancelled" && b.payment_status !== "PENDING" && (
@@ -4079,6 +4165,65 @@ export default function FreelancerDashboardPage() {
                       </div>
                     </div>
 
+                    {/* بخش ۴: اطلاعات بانکی جهت تسویه درآمد */}
+                    <div className="space-y-4">
+                      <div className="border-b pb-2.5 border-current/10">
+                        <h2 className="text-sm sm:text-base font-bold">۴. اطلاعات بانکی جهت تسویه (حساب واسط)</h2>
+                        <p className="text-xs opacity-70 mt-0.5">
+                          درآمد جلسات برگزارشده پس از آزادسازی از حساب واسط پلتفرم به این کارت واریز می‌شود
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-xs font-semibold mb-1.5">
+                            شماره کارت بانکی (۱۶ رقمی)
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            dir="ltr"
+                            maxLength={19}
+                            value={profileBankCardNumber}
+                            onChange={(e) => {
+                              setProfileError("");
+                              const digits = toEnglishDigits(e.target.value)
+                                .replace(/\D/g, "")
+                                .slice(0, 16);
+                              const grouped = digits.replace(/(\d{4})(?=\d)/g, "$1-");
+                              setProfileBankCardNumber(grouped);
+                            }}
+                            placeholder="6037-9975-0000-0000"
+                            className={
+                              isDark
+                                ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white text-left font-mono focus:outline-none focus:border-[#4FB8B4]"
+                                : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-sm text-[#04222B] text-left font-mono focus:outline-none focus:border-[#1D8B94]"
+                            }
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold mb-1.5">
+                            نام و نام خانوادگی صاحب حساب
+                          </label>
+                          <input
+                            type="text"
+                            value={profileBankCardHolder}
+                            onChange={(e) => {
+                              setProfileError("");
+                              setProfileBankCardHolder(e.target.value);
+                            }}
+                            placeholder="مثلاً: علی رضایی"
+                            className={
+                              isDark
+                                ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white focus:outline-none focus:border-[#4FB8B4]"
+                                : "w-full px-4 py-2.5 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-base sm:text-sm text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
+                            }
+                          />
+                        </div>
+                      </div>
+                    </div>
+
                     <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-current/10">
                       {profileError ? (
                         <span className={isDark ? "text-xs text-rose-400 font-semibold" : "text-xs text-rose-700 font-semibold"}>
@@ -4949,6 +5094,172 @@ export default function FreelancerDashboardPage() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* مودال پرداخت کارت‌به‌کارت و ثبت کد پیگیری در داشبورد */}
+      {bookingToPay && (
+        <div
+          onClick={() => {
+            if (busyBookingId !== bookingToPay.id) {
+              setBookingToPay(null);
+              setModalError("");
+            }
+          }}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <form
+            role="dialog"
+            aria-modal="true"
+            onSubmit={handleSubmitDashboardCardPayment}
+            onClick={(e) => e.stopPropagation()}
+            className={
+              isDark
+                ? "max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border bg-[#04222B] border-white/20 space-y-4 shadow-2xl text-right"
+                : "max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border bg-white border-[#98D8D0] space-y-4 shadow-2xl text-right"
+            }
+          >
+            <div className="flex items-center justify-between border-b pb-3 border-current/10">
+              <div>
+                <h3 className="text-base font-extrabold">پرداخت کارت‌به‌کارت (حساب واسط)</h3>
+                <p className="text-[11px] opacity-70 mt-0.5">
+                  مبلغ تا زمان برگزاری جلسه نزد پلتفرم امانت می‌ماند
+                </p>
+              </div>
+              <span
+                className={
+                  isDark
+                    ? "text-[11px] px-2.5 py-1 rounded-full bg-[#1D8B94]/25 text-[#98D8D0] font-bold"
+                    : "text-[11px] px-2.5 py-1 rounded-full bg-[#1D8B94]/10 text-[#1D8B94] font-bold"
+                }
+              >
+                حساب واسط
+              </span>
+            </div>
+
+            <div
+              className={
+                isDark
+                  ? "p-4 rounded-2xl bg-[#1D8B94]/20 border border-[#4FB8B4]/35 space-y-2.5"
+                  : "p-4 rounded-2xl bg-[#E2F4F0] border border-[#1D8B94]/30 space-y-2.5"
+              }
+            >
+              <div className="flex items-center justify-between text-[11px] opacity-80">
+                <span>شماره کارت جهت واریز:</span>
+                <span>{PLATFORM_CARD_HOLDER}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  dir="ltr"
+                  className={
+                    isDark
+                      ? "font-mono text-base sm:text-lg font-extrabold tracking-wider text-white"
+                      : "font-mono text-base sm:text-lg font-extrabold tracking-wider text-[#04222B]"
+                  }
+                >
+                  {PLATFORM_CARD_NUMBER}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyDashboardCardNumber}
+                  className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] text-white cursor-pointer transition shrink-0"
+                >
+                  {isDashboardCardCopied ? "کپی شد ✓" : "کپی کارت"}
+                </button>
+              </div>
+            </div>
+
+            <div
+              className={
+                isDark
+                  ? "p-3.5 rounded-2xl bg-white/5 border border-white/10 text-xs space-y-2"
+                  : "p-3.5 rounded-2xl bg-[#F2F8F6] border border-[#98D8D0]/40 text-xs space-y-2"
+              }
+            >
+              <div className="flex justify-between gap-2">
+                <span className="opacity-70 shrink-0">کد رزرو:</span>
+                <strong dir="ltr">SP-{bookingToPay.id}</strong>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="opacity-70 shrink-0">مشاور:</span>
+                <strong className="min-w-0 break-words text-left">{bookingToPay.host_name || "مشاور"}</strong>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="opacity-70 shrink-0">خدمت:</span>
+                <strong className="min-w-0 break-words text-left">
+                  {getServiceTitleById(bookingToPay.service_id, bookingToPay.service_title)}
+                </strong>
+              </div>
+              <div className="flex justify-between gap-2 pt-2 border-t border-current/10">
+                <span className="opacity-70 shrink-0">مبلغ قابل واریز:</span>
+                <strong className={isDark ? "text-sm text-[#4FB8B4]" : "text-sm text-[#1D8B94]"}>
+                  {formatPrice(getServicePriceById(bookingToPay.service_id, bookingToPay.price))}
+                </strong>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold mb-1.5">
+                کد پیگیری / شماره ارجاع بانکی *
+              </label>
+              <input
+                type="text"
+                dir="ltr"
+                value={dashboardTrackingCode}
+                onChange={(e) => {
+                  setModalError("");
+                  setDashboardTrackingCode(e.target.value.replace(/[^0-9۰-۹٠-٩a-zA-Z\-]/g, ""));
+                }}
+                placeholder="مثلاً: 48291045"
+                className={
+                  isDark
+                    ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4] text-left font-mono"
+                    : "w-full px-4 py-2.5 rounded-xl border bg-white border-[#98D8D0]/60 text-base sm:text-sm text-[#04222B] placeholder:text-[#04222B]/35 focus:outline-none focus:border-[#1D8B94] text-left font-mono"
+                }
+              />
+            </div>
+
+            <p className="text-[11px] opacity-75 leading-relaxed">
+              قانون لغو: لغو تا ۲۴ ساعت مانده به جلسه با کسر ۱۰٪ جریمه و کمتر از ۲۴ ساعت با کسر ۵۰٪ جریمه انجام می‌شود.
+            </p>
+
+            {modalError && (
+              <p
+                className={
+                  isDark
+                    ? "text-xs font-medium px-3 py-2 rounded-xl border bg-rose-500/15 border-rose-400/30 text-rose-300"
+                    : "text-xs font-medium px-3 py-2 rounded-xl border bg-rose-50 border-rose-300 text-rose-700"
+                }
+              >
+                {modalError}
+              </p>
+            )}
+
+            <div className="flex flex-col sm:flex-row items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={busyBookingId === bookingToPay.id}
+                onClick={() => {
+                  setBookingToPay(null);
+                  setModalError("");
+                }}
+                className={
+                  isDark
+                    ? "w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/15 text-[#E2F4F0] cursor-pointer transition"
+                    : "w-full sm:w-auto px-4 py-2.5 rounded-xl text-xs font-semibold bg-[#E2F4F0] hover:bg-[#98D8D0]/40 text-[#04222B] cursor-pointer transition"
+                }
+              >
+                انصراف
+              </button>
+              <button
+                type="submit"
+                disabled={busyBookingId === bookingToPay.id}
+                className="w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white cursor-pointer transition shadow-md"
+              >
+                {busyBookingId === bookingToPay.id ? "در حال ثبت واریز..." : "ثبت کد پیگیری و تایید پرداخت ✓"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

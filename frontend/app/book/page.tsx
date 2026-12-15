@@ -403,6 +403,81 @@ export default function SpecialistsSearchPage() {
           </div>
         </div>
 
+        {/* باکس شفافیت مالی و ضمانت پرداخت امانی */}
+        <div
+          className={
+            isDark
+              ? "mt-7 max-w-4xl mx-auto p-4 sm:p-5 rounded-3xl border border-[#4FB8B4]/25 bg-[#04222B]/65 backdrop-blur-xl grid grid-cols-1 sm:grid-cols-3 gap-3.5 text-right shadow-lg"
+              : "mt-7 max-w-4xl mx-auto p-4 sm:p-5 rounded-3xl border border-[#1D8B94]/25 bg-white/85 backdrop-blur-xl grid grid-cols-1 sm:grid-cols-3 gap-3.5 text-right shadow-md"
+          }
+        >
+          <div className="flex items-start gap-3">
+            <div
+              className={
+                isDark
+                  ? "w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-400/25 text-emerald-300 flex items-center justify-center shrink-0 mt-0.5"
+                  : "w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5"
+              }
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+              </svg>
+            </div>
+            <div>
+              <h3 className={isDark ? "text-xs font-bold text-white" : "text-xs font-bold text-[#04222B]"}>
+                حساب واسط و امانت وجه
+              </h3>
+              <p className="text-[11px] opacity-75 mt-0.5 leading-relaxed">
+                مبلغ نوبت تا پایان برگزاری جلسه نزد پلتفرم امانت می‌ماند و سپس به متخصص تسویه می‌شود.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3">
+            <div
+              className={
+                isDark
+                  ? "w-9 h-9 rounded-xl bg-[#1D8B94]/25 border border-[#4FB8B4]/30 text-[#98D8D0] flex items-center justify-center shrink-0 mt-0.5"
+                  : "w-9 h-9 rounded-xl bg-[#1D8B94]/10 border border-[#1D8B94]/25 text-[#1D8B94] flex items-center justify-center shrink-0 mt-0.5"
+              }
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
+              </svg>
+            </div>
+            <div>
+              <h3 className={isDark ? "text-xs font-bold text-white" : "text-xs font-bold text-[#04222B]"}>
+                پرداخت سریع کارت‌به‌کارت
+              </h3>
+              <p className="text-[11px] opacity-75 mt-0.5 leading-relaxed">
+                واریز مستقیم به کارت واسط پلتفرم و ثبت آنی کد پیگیری بانکی بدون نیاز به کیف پول.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-3">
+            <div
+              className={
+                isDark
+                  ? "w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-400/25 text-amber-300 flex items-center justify-center shrink-0 mt-0.5"
+                  : "w-9 h-9 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-700 flex items-center justify-center shrink-0 mt-0.5"
+              }
+            >
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </div>
+            <div>
+              <h3 className={isDark ? "text-xs font-bold text-white" : "text-xs font-bold text-[#04222B]"}>
+                قوانین شفاف لغو نوبت
+              </h3>
+              <p className="text-[11px] opacity-75 mt-0.5 leading-relaxed">
+                لغو تا ۲۴ ساعت قبل جلسه با ۱۰٪ جریمه و کمتر از ۲۴ ساعت با ۵۰٪ جریمه عودت داده می‌شود.
+              </p>
+            </div>
+          </div>
+        </div>
+
         {/* نتایج جستجو */}
         <div className="mt-12">
           {loading ? (
