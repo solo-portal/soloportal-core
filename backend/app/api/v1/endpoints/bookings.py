@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -19,7 +19,12 @@ from app.db.session import get_db
 from app.models.booking import Booking
 from app.models.review import Review
 from app.models.user import User
-from app.schemas.booking import BookingCreate, BookingMeetingLinkUpdate, BookingRead
+from app.schemas.booking import (
+    BookingCreate,
+    BookingMeetingLinkUpdate,
+    BookingPaymentRequest,
+    BookingRead,
+)
 from app.schemas.review import ReviewCreate, ReviewRead
 from app.services.notifications import create_notification, send_email_safe
 
@@ -28,6 +33,28 @@ router = APIRouter(prefix="/bookings", tags=["bookings"])
 
 def _get_booking_for_update(db: Session, booking_id: int) -> Booking | None:
     return db.scalar(select(Booking).where(Booking.id == booking_id).with_for_update())
+
+
+def _calculate_cancellation_financials(booking: Booking, requested_by: str) -> tuple[int, int]:
+    """محاسبه مبلغ جریمه و عودت بر اساس زمان باقی‌مانده تا شروع جلسه و درخواست‌کننده لغو."""
+    ps = (booking.payment_status or "").upper()
+    if ps not in ("PAID", "PAID_HELD") or booking.amount_paid <= 0:
+        return 0, 0
+    # لغو از سمت متخصص: ۰٪ جریمه (عودت ۱۰۰٪ مبلغ به مراجع)
+    if requested_by == "host":
+        return 0, booking.amount_paid
+    # لغو از سمت مراجع: بیش از ۲۴ ساعت ۱۰٪ جریمه | کمتر از ۲۴ ساعت ۵۰٪ جریمه
+    hours_remaining = 0.0
+    if booking.slot and booking.slot.start_time:
+        hours_remaining = max(
+            0.0,
+            (ensure_utc(booking.slot.start_time) - datetime.now(timezone.utc)).total_seconds()
+            / 3600.0,
+        )
+    penalty_percent = 10 if hours_remaining >= 24 else 50
+    penalty_amount = round(booking.amount_paid * penalty_percent / 100)
+    refund_amount = max(0, booking.amount_paid - penalty_amount)
+    return penalty_amount, refund_amount
 
 
 @router.post("", response_model=BookingRead, status_code=status.HTTP_201_CREATED)
@@ -139,7 +166,9 @@ def get_host_dashboard_stats(
     confirmed = [b for b in bookings if b.status in active_statuses]
     upcoming = [b for b in confirmed if b.slot and ensure_utc(b.slot.start_time) >= now]
     total_revenue = sum(
-        b.amount_paid for b in confirmed if b.payment_status == "PAID"
+        b.amount_paid
+        for b in confirmed
+        if (b.payment_status or "").upper() in ("PAID", "PAID_HELD", "RELEASED")
     )
     platform_fee = round(total_revenue * 0.05)
     net_revenue = total_revenue - platform_fee
@@ -189,7 +218,16 @@ def delete_booking(
             detail="Cancellation request is already pending approval.",
         )
 
+    if booking.slot and ensure_utc(booking.slot.start_time) <= datetime.now(timezone.utc):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="زمان این نوبت گذشته است و دیگر امکان لغو آن وجود ندارد.",
+        )
+
     requested_by = "client" if is_client else "host"
+    penalty_amount, refund_amount = _calculate_cancellation_financials(booking, requested_by)
+    booking.penalty_amount = penalty_amount
+    booking.refund_amount = refund_amount
     pending = request_cancel_booking(db, booking, requested_by=requested_by)
 
     target_user_id = (
@@ -221,6 +259,8 @@ def delete_booking(
         "message": "Cancellation requested and waiting for the other party's approval.",
         "booking_id": pending.id,
         "status": pending.status,
+        "penalty_amount": pending.penalty_amount,
+        "refund_amount": pending.refund_amount,
     }
 
 
@@ -261,6 +301,15 @@ def approve_booking_cancellation(
         )
 
     prev_status = booking.status
+    requested_by = "client" if prev_status == "CANCEL_PENDING_HOST" else "host"
+    if (booking.payment_status or "").upper() in ("PAID", "PAID_HELD") and booking.amount_paid > 0:
+        if booking.penalty_amount == 0 and booking.refund_amount == 0:
+            penalty_amount, refund_amount = _calculate_cancellation_financials(
+                booking, requested_by
+            )
+            booking.penalty_amount = penalty_amount
+            booking.refund_amount = refund_amount
+        booking.payment_status = "REFUND_PENDING"
     cancelled = cancel_booking(db, booking)
 
     requester_id = (
@@ -294,6 +343,9 @@ def approve_booking_cancellation(
         "message": "Cancellation approved and time slot released.",
         "booking_id": cancelled.id,
         "status": cancelled.status,
+        "payment_status": cancelled.payment_status,
+        "penalty_amount": cancelled.penalty_amount,
+        "refund_amount": cancelled.refund_amount,
     }
 
 
@@ -325,6 +377,8 @@ def withdraw_booking_cancellation(
             detail="No pending cancellation request to withdraw.",
         )
 
+    booking.penalty_amount = 0
+    booking.refund_amount = 0
     restored = withdraw_cancel_request(db, booking)
     other_user_id = (
         booking.slot.user_id if (is_client and booking.slot) else booking.client_id
@@ -367,10 +421,13 @@ def remove_cancelled_booking_from_history(
             detail="Not enough permissions to delete this booking.",
         )
 
-    if booking.status != "CANCELLED":
+    is_past_booking = bool(
+        booking.slot and ensure_utc(booking.slot.start_time) <= datetime.now(timezone.utc)
+    )
+    if booking.status != "CANCELLED" and not is_past_booking:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only cancelled bookings can be deleted from history.",
+            detail="فقط رزروهای لغوشده یا تاریخ‌گذشته قابل حذف از تاریخچه هستند.",
         )
 
     delete_cancelled_booking(db, booking)
@@ -410,10 +467,11 @@ def update_booking_meeting_link(
 def pay_booking_sandbox(
     booking_id: int,
     background_tasks: BackgroundTasks,
+    payload: BookingPaymentRequest | None = Body(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """شبیه‌سازی پرداخت موفق در درگاه آزمایشی (Sandbox) برای رزروهای غیررایگان."""
+    """ثبت پرداخت کارت‌به‌کارت امانی (Escrow) یا آزمایشی برای رزروهای غیررایگان."""
     booking = _get_booking_for_update(db, booking_id)
     if not booking:
         raise HTTPException(
@@ -445,9 +503,28 @@ def pay_booking_sandbox(
             detail="این بازه زمانی منقضی شده و دیگر قابل پرداخت نیست.",
         )
 
+    tracking_code = payload.tracking_code if payload else None
+    payment_method = (payload.payment_method if payload and payload.payment_method else "CARD_TO_CARD")
+
+    if tracking_code:
+        duplicate = db.scalar(
+            select(Booking).where(
+                Booking.tracking_code == tracking_code,
+                Booking.id != booking.id,
+                Booking.status != "CANCELLED",
+            )
+        )
+        if duplicate:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="این کد پیگیری بانکی قبلاً برای رزرو دیگری ثبت شده است.",
+            )
+
     price = booking.slot.service.price if booking.slot and booking.slot.service else 0
-    booking.payment_status = "PAID"
+    booking.payment_status = "PAID_HELD"
     booking.amount_paid = price
+    booking.tracking_code = tracking_code
+    booking.payment_method = payment_method
     if not booking.meeting_link and booking.slot and booking.slot.service and booking.slot.service.meeting_link:
         booking.meeting_link = booking.slot.service.meeting_link
     db.add(booking)
@@ -455,12 +532,13 @@ def pay_booking_sandbox(
     db.refresh(booking)
 
     service_title = booking.slot.service.title if booking.slot and booking.slot.service else "جلسه مشاوره"
+    tracking_suffix = f" (کد پیگیری: {tracking_code})" if tracking_code else ""
     if booking.slot and booking.slot.user_id:
         create_notification(
             db,
             user_id=booking.slot.user_id,
-            title="پرداخت نوبت انجام شد",
-            message=f"پرداخت نوبت SP-{booking.id} توسط {booking.client_name} با موفقیت انجام شد.",
+            title="پرداخت نوبت در حساب واسط ثبت شد",
+            message=f"پرداخت نوبت SP-{booking.id} توسط {booking.client_name} ثبت و در امانت پلتفرم قرار گرفت{tracking_suffix}.",
             notif_type="payment_paid",
             booking_id=booking.id,
         )
@@ -469,14 +547,14 @@ def pay_booking_sandbox(
                 send_email_safe,
                 booking.slot.user.email,
                 f"رزرو پرداخت و قطعی شد: {service_title}",
-                f"سلام {booking.slot.user.full_name}،\nرزرو {booking.client_name} برای «{service_title}» (SP-{booking.id}) پرداخت و قطعی شد.",
+                f"سلام {booking.slot.user.full_name}،\nرزرو {booking.client_name} برای «{service_title}» (SP-{booking.id}) پرداخت و در حساب واسط پلتفرم ثبت شد{tracking_suffix}.",
             )
 
     background_tasks.add_task(
         send_email_safe,
         booking.client_email,
         f"تایید پرداخت و رزرو نوبت (SP-{booking.id})",
-        f"سلام {booking.client_name}،\nپرداخت شما برای «{service_title}» با کد SP-{booking.id} ثبت شد."
+        f"سلام {booking.client_name}،\nپرداخت شما برای «{service_title}» با کد SP-{booking.id} در حساب واسط ثبت شد{tracking_suffix}."
         + (f"\nلینک جلسه آنلاین: {booking.meeting_link}" if booking.meeting_link else ""),
     )
 

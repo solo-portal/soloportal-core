@@ -4,6 +4,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 SLUG_PATTERN = re.compile(r"^[a-z0-9-]+$")
 PHONE_PATTERN = re.compile(r"^09\d{9}$")
+BANK_CARD_PATTERN = re.compile(r"^\d{16}$")
 _PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
 
@@ -31,6 +32,17 @@ def _validate_phone_value(v: str | None) -> str | None:
     if not PHONE_PATTERN.match(cleaned):
         raise ValueError("شماره موبایل باید معتبر و ۱۱ رقمی باشد (مثلاً 09123456789).")
     return cleaned
+
+
+def _validate_bank_card_value(v: str | None) -> str | None:
+    if v is None:
+        return None
+    cleaned = v.translate(_PERSIAN_DIGITS).strip().replace(" ", "").replace("-", "")
+    if not cleaned:
+        return None
+    if not BANK_CARD_PATTERN.match(cleaned):
+        raise ValueError("شماره کارت بانکی جهت تسویه باید دقیقاً ۱۶ رقم باشد.")
+    return "-".join(cleaned[i : i + 4] for i in range(0, 16, 4))
 
 
 def _validate_avatar_url(v: str | None) -> str | None:
@@ -63,6 +75,8 @@ class UserBase(BaseModel):
     city: str | None = Field(default=None, max_length=100)
     education: str | None = Field(default=None, max_length=200)
     experience_years: int | None = Field(default=None, ge=0, le=70)
+    bank_card_number: str | None = Field(default=None, max_length=25)
+    bank_card_holder: str | None = Field(default=None, max_length=150)
 
     @field_validator("full_name", mode="before")
     @classmethod
@@ -90,6 +104,11 @@ class UserCreate(UserBase):
     def validate_phone(cls, v: str | None) -> str | None:
         return _validate_phone_value(v)
 
+    @field_validator("bank_card_number")
+    @classmethod
+    def validate_bank_card(cls, v: str | None) -> str | None:
+        return _validate_bank_card_value(v)
+
 
 class UserUpdate(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=150)
@@ -103,6 +122,8 @@ class UserUpdate(BaseModel):
     city: str | None = Field(default=None, max_length=100)
     education: str | None = Field(default=None, max_length=200)
     experience_years: int | None = Field(default=None, ge=0, le=70)
+    bank_card_number: str | None = Field(default=None, max_length=25)
+    bank_card_holder: str | None = Field(default=None, max_length=150)
 
     @field_validator("full_name", mode="before")
     @classmethod
@@ -118,6 +139,11 @@ class UserUpdate(BaseModel):
     @classmethod
     def validate_phone(cls, v: str | None) -> str | None:
         return _validate_phone_value(v)
+
+    @field_validator("bank_card_number")
+    @classmethod
+    def validate_bank_card(cls, v: str | None) -> str | None:
+        return _validate_bank_card_value(v)
 
     @field_validator("avatar_url")
     @classmethod

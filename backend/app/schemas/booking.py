@@ -3,7 +3,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from app.schemas.service import _validate_meeting_link
 from app.schemas.time_slot import TimeSlotRead
-from app.schemas.user import _validate_phone_value
+from app.schemas.user import _PERSIAN_DIGITS, _validate_phone_value
 
 
 class BookingCreate(BaseModel):
@@ -46,6 +46,30 @@ class BookingMeetingLinkUpdate(BaseModel):
         return _validate_meeting_link(v)
 
 
+class BookingPaymentRequest(BaseModel):
+    tracking_code: str | None = Field(default=None, max_length=100)
+    payment_method: str | None = Field(default="CARD_TO_CARD", max_length=50)
+
+    @field_validator("tracking_code")
+    @classmethod
+    def validate_tracking_code(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = v.translate(_PERSIAN_DIGITS).strip()
+        if not cleaned:
+            return None
+        if len(cleaned) < 4:
+            raise ValueError("کد پیگیری بانکی باید حداقل ۴ کاراکتر باشد.")
+        return cleaned
+
+    @field_validator("payment_method")
+    @classmethod
+    def normalize_payment_method(cls, v: str | None) -> str:
+        if not v or not v.strip():
+            return "CARD_TO_CARD"
+        return v.strip().upper()
+
+
 class BookingRead(BaseModel):
     id: int
     slot_id: int
@@ -58,6 +82,10 @@ class BookingRead(BaseModel):
     meeting_link: str | None = None
     payment_status: str = "FREE"
     amount_paid: int = 0
+    tracking_code: str | None = None
+    payment_method: str | None = None
+    penalty_amount: int = 0
+    refund_amount: int = 0
     has_review: bool = False
     status: str
     created_at: datetime

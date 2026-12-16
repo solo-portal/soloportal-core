@@ -173,3 +173,29 @@ def test_change_password_and_avatar_url(client, two_users):
         headers=host_h,
     )
     assert bad_slug.status_code == 422
+
+    # ثبت شماره کارت بانکی نامعتبر (کمتر از ۱۶ رقم) -> 422
+    bad_card = client.put(
+        "/api/v1/users/me",
+        json={"bank_card_number": "6037-9975"},
+        headers=host_h,
+    )
+    assert bad_card.status_code == 422
+
+    # ثبت شماره کارت بانکی معتبر با ارقام فارسی + نام صاحب حساب و عدم افشا در پروفایل عمومی
+    ok_card = client.put(
+        "/api/v1/users/me",
+        json={
+            "bank_card_number": "۶۰۳۷۹۹۷۵۹۹۱۲۳۴۵۶",
+            "bank_card_holder": "سارا متخصص",
+        },
+        headers=host_h,
+    )
+    assert ok_card.status_code == 200
+    assert ok_card.json()["bank_card_number"] == "6037-9975-9912-3456"
+    assert ok_card.json()["bank_card_holder"] == "سارا متخصص"
+
+    pub_profile = client.get(f"/api/v1/users/{ok_card.json()['slug']}")
+    assert pub_profile.status_code == 200
+    assert "bank_card_number" not in pub_profile.json()
+    assert "bank_card_holder" not in pub_profile.json()

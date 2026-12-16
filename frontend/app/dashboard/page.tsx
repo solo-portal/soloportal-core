@@ -18,7 +18,7 @@ const getLocalDateIso = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 const PLATFORM_CARD_NUMBER =
-  process.env.NEXT_PUBLIC_PLATFORM_CARD_NUMBER || "6037-9975-9912-3456";
+  process.env.NEXT_PUBLIC_PLATFORM_CARD_NUMBER || "6037-6976-4456-7411";
 const PLATFORM_CARD_HOLDER =
   process.env.NEXT_PUBLIC_PLATFORM_CARD_HOLDER || "حساب واسط پلتفرم سولوپورتال";
 
@@ -178,6 +178,20 @@ export default function FreelancerDashboardPage() {
   const router = useRouter();
   const headerRef = useRef<HTMLElement>(null);
   const navRef = useRef<HTMLElement>(null);
+  const didAutoCleanupExpiredSlotsRef = useRef<boolean>(false);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [toast, setToast] = useState<{ text: string; tone: "success" | "info" | "error" } | null>(null);
+  const [copiedTrackingCode, setCopiedTrackingCode] = useState<boolean>(false);
+
+  const showToast = useCallback((text: string, tone: "success" | "info" | "error" = "success") => {
+    setToast({ text, tone });
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+    }, 3000);
+  }, []);
   const [isDark, setIsDark] = useState<boolean>(true);
   const [isMounted, setIsMounted] = useState<boolean>(false);
 
@@ -188,6 +202,12 @@ export default function FreelancerDashboardPage() {
   const [userBio, setUserBio] = useState<string>("");
   const [userPhone, setUserPhone] = useState<string>("");
   const [savedAvatarUrl, setSavedAvatarUrl] = useState<string>("");
+  const [savedProfileMeta, setSavedProfileMeta] = useState<{
+    hasLocation: boolean;
+    hasExperienceOrEdu: boolean;
+    hasBankCard: boolean;
+  }>({ hasLocation: false, hasExperienceOrEdu: false, hasBankCard: false });
+  const [showPastSlots, setShowPastSlots] = useState<boolean>(false);
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
   const [apiError, setApiError] = useState<string>("");
   const [modalError, setModalError] = useState<string>("");
@@ -291,6 +311,8 @@ export default function FreelancerDashboardPage() {
   const [slots, setSlots] = useState<TimeSlotItem[]>([]);
   const [selectedScheduleDayKey, setSelectedScheduleDayKey] = useState<string>("");
   const [isLoadingSlots, setIsLoadingSlots] = useState<boolean>(false);
+  const [isCleaningExpiredSlots, setIsCleaningExpiredSlots] = useState<boolean>(false);
+  const [expiredCleanupNotice, setExpiredCleanupNotice] = useState<string>("");
   const [isCreatingSlot, setIsCreatingSlot] = useState<boolean>(false);
   const [slotMessage, setSlotMessage] = useState<string>("");
   const [slotMode, setSlotMode] = useState<"single" | "bulk">("single");
@@ -331,7 +353,16 @@ export default function FreelancerDashboardPage() {
 
   const getPaymentStatusMeta = (b: BookingItem) => {
     const ps = (b.payment_status || "").toUpperCase();
-    const price = b.amount_paid ?? getServicePriceById(b.service_id, b.price);
+    const price =
+      b.amount_paid && b.amount_paid > 0
+        ? b.amount_paid
+        : getServicePriceById(b.service_id, b.price);
+    if (ps === "PENDING") {
+      return {
+        label: "در انتظار تایید واریز",
+        tone: "amber" as const,
+      };
+    }
     if (ps === "FREE" || price === 0) {
       return {
         label: "رایگان",
@@ -457,12 +488,18 @@ export default function FreelancerDashboardPage() {
           ? String(me.experience_years)
           : ""
       );
-      const savedCardNum =
-        me.bank_card_number || localStorage.getItem("soloportal_bank_card_number") || "";
-      const savedCardHolder =
-        me.bank_card_holder || localStorage.getItem("soloportal_bank_card_holder") || "";
+      const savedCardNum = me.bank_card_number || "";
+      const savedCardHolder = me.bank_card_holder || "";
       setProfileBankCardNumber(savedCardNum);
       setProfileBankCardHolder(savedCardHolder);
+      setSavedProfileMeta({
+        hasLocation: Boolean((me.province || "").trim() && (me.city || "").trim()),
+        hasExperienceOrEdu: Boolean(
+          (me.education || "").trim() ||
+            (me.experience_years !== null && me.experience_years !== undefined)
+        ),
+        hasBankCard: Boolean(savedCardNum.trim() && savedCardHolder.trim()),
+      });
 
       localStorage.setItem(
         "soloportal_demo_user",
@@ -525,6 +562,8 @@ export default function FreelancerDashboardPage() {
       if (err instanceof ApiError && err.status === 401) {
         localStorage.removeItem("soloportal_token");
         localStorage.removeItem("soloportal_demo_user");
+        localStorage.removeItem("soloportal_bank_card_number");
+        localStorage.removeItem("soloportal_bank_card_holder");
         const redirectTarget =
           typeof window !== "undefined"
             ? `${window.location.pathname}${window.location.search}`
@@ -690,9 +729,34 @@ export default function FreelancerDashboardPage() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [showNotifications]);
 
+  useEffect(() => {
+    if (!userSlug || didAutoCleanupExpiredSlotsRef.current) return;
+    const hasExpiredUnbooked = slots.some(
+      (sl) => !sl.is_booked && new Date(sl.start_time).getTime() <= Date.now()
+    );
+    if (!hasExpiredUnbooked) return;
+    didAutoCleanupExpiredSlotsRef.current = true;
+    apiRequest<{ deleted_count: number; deleted_ids: number[] }>(
+      `/users/${userSlug}/slots/expired`,
+      { method: "DELETE" },
+      true
+    )
+      .then((res) => {
+        const deletedSet = new Set(res.deleted_ids || []);
+        if (deletedSet.size > 0) {
+          setSlots((prev) => prev.filter((sl) => !deletedSet.has(sl.id)));
+        }
+      })
+      .catch(() => {
+        // پاکسازی خودکار در پس‌زمینه بی‌سروصدا انجام می‌شود؛ دکمه دستی همچنان در دسترس است
+      });
+  }, [userSlug, slots]);
+
   const handleLogout = () => {
     localStorage.removeItem("soloportal_token");
     localStorage.removeItem("soloportal_demo_user");
+    localStorage.removeItem("soloportal_bank_card_number");
+    localStorage.removeItem("soloportal_bank_card_holder");
     router.push("/login?mode=login");
   };
 
@@ -718,6 +782,8 @@ export default function FreelancerDashboardPage() {
       if (err instanceof ApiError && err.status === 401) {
         localStorage.removeItem("soloportal_token");
         localStorage.removeItem("soloportal_demo_user");
+        localStorage.removeItem("soloportal_bank_card_number");
+        localStorage.removeItem("soloportal_bank_card_holder");
         const redirectTarget =
           typeof window !== "undefined"
             ? `${window.location.pathname}${window.location.search}`
@@ -802,9 +868,43 @@ export default function FreelancerDashboardPage() {
     }
     if (copied) {
       setCopiedLink(true);
+      showToast("لینک اختصاصی پورتال شما کپی شد ✓", "success");
       setTimeout(() => setCopiedLink(false), 2500);
     } else {
       setApiError(`کپی خودکار در مرورگر فعال نیست؛ لینک شما: ${link}`);
+    }
+  };
+
+  const handleCopyTrackingCode = async (code: string) => {
+    if (!code || typeof window === "undefined") return;
+    let copied = false;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(code);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+    }
+    if (!copied) {
+      try {
+        const textarea = document.createElement("textarea");
+        textarea.value = code;
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        copied = document.execCommand("copy");
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCopiedTrackingCode(true);
+      showToast("کد پیگیری بانکی کپی شد ✓", "success");
+      setTimeout(() => setCopiedTrackingCode(false), 2000);
     }
   };
 
@@ -913,20 +1013,20 @@ export default function FreelancerDashboardPage() {
           ? String(updated.experience_years)
           : ""
       );
-      const finalCard = updated.bank_card_number ?? formattedCard ?? "";
-      const finalHolder = updated.bank_card_holder ?? profileBankCardHolder.trim() ?? "";
+      const finalCard = updated.bank_card_number ?? "";
+      const finalHolder = updated.bank_card_holder ?? "";
       setProfileBankCardNumber(finalCard);
       setProfileBankCardHolder(finalHolder);
-      if (finalCard) {
-        localStorage.setItem("soloportal_bank_card_number", finalCard);
-      } else {
-        localStorage.removeItem("soloportal_bank_card_number");
-      }
-      if (finalHolder) {
-        localStorage.setItem("soloportal_bank_card_holder", finalHolder);
-      } else {
-        localStorage.removeItem("soloportal_bank_card_holder");
-      }
+      setSavedProfileMeta({
+        hasLocation: Boolean((updated.province ?? "").trim() && (updated.city ?? "").trim()),
+        hasExperienceOrEdu: Boolean(
+          (updated.education ?? "").trim() ||
+            (updated.experience_years !== null && updated.experience_years !== undefined)
+        ),
+        hasBankCard: Boolean(finalCard.trim() && finalHolder.trim()),
+      });
+      localStorage.removeItem("soloportal_bank_card_number");
+      localStorage.removeItem("soloportal_bank_card_holder");
 
       let existing: Record<string, unknown> = {};
       try {
@@ -1059,29 +1159,47 @@ export default function FreelancerDashboardPage() {
   };
 
   const handleCancelBooking = async (bookingId: number) => {
-    const res = await apiRequest<{ status?: string }>(
+    const res = await apiRequest<{
+      status?: string;
+      penalty_amount?: number;
+      refund_amount?: number;
+    }>(
       `/bookings/${bookingId}`,
       { method: "DELETE" },
       true
     );
     const nextStatus = (res.status || "cancel_pending_client").toLowerCase();
+    const patch = {
+      status: nextStatus,
+      ...(typeof res.penalty_amount === "number" ? { penalty_amount: res.penalty_amount } : {}),
+      ...(typeof res.refund_amount === "number" ? { refund_amount: res.refund_amount } : {}),
+    };
     setBookings((prev) =>
-      prev.map((item) => (item.id === bookingId ? { ...item, status: nextStatus } : item))
+      prev.map((item) => (item.id === bookingId ? { ...item, ...patch } : item))
     );
     if (selectedBooking && selectedBooking.id === bookingId) {
-      setSelectedBooking({ ...selectedBooking, status: nextStatus });
+      setSelectedBooking({ ...selectedBooking, ...patch });
     }
   };
 
   const handleCancelMyBooking = async (bookingId: number) => {
-    const res = await apiRequest<{ status?: string }>(
+    const res = await apiRequest<{
+      status?: string;
+      penalty_amount?: number;
+      refund_amount?: number;
+    }>(
       `/bookings/${bookingId}`,
       { method: "DELETE" },
       true
     );
     const nextStatus = (res.status || "cancel_pending_host").toLowerCase();
+    const patch = {
+      status: nextStatus,
+      ...(typeof res.penalty_amount === "number" ? { penalty_amount: res.penalty_amount } : {}),
+      ...(typeof res.refund_amount === "number" ? { refund_amount: res.refund_amount } : {}),
+    };
     setMyBookings((prev) =>
-      prev.map((item) => (item.id === bookingId ? { ...item, status: nextStatus } : item))
+      prev.map((item) => (item.id === bookingId ? { ...item, ...patch } : item))
     );
   };
 
@@ -1089,13 +1207,24 @@ export default function FreelancerDashboardPage() {
     setBusyBookingId(bookingId);
     setApiError("");
     try {
-      await apiRequest(`/bookings/${bookingId}/cancel/approve`, { method: "POST" }, true);
+      const res = await apiRequest<{
+        status?: string;
+        payment_status?: string;
+        penalty_amount?: number;
+        refund_amount?: number;
+      }>(`/bookings/${bookingId}/cancel/approve`, { method: "POST" }, true);
+      const patch = {
+        status: (res.status || "cancelled").toLowerCase(),
+        ...(res.payment_status ? { payment_status: res.payment_status } : {}),
+        ...(typeof res.penalty_amount === "number" ? { penalty_amount: res.penalty_amount } : {}),
+        ...(typeof res.refund_amount === "number" ? { refund_amount: res.refund_amount } : {}),
+      };
       if (mode === "host") {
         setBookings((prev) =>
-          prev.map((item) => (item.id === bookingId ? { ...item, status: "cancelled" } : item))
+          prev.map((item) => (item.id === bookingId ? { ...item, ...patch } : item))
         );
         if (selectedBooking && selectedBooking.id === bookingId) {
-          setSelectedBooking({ ...selectedBooking, status: "cancelled" });
+          setSelectedBooking({ ...selectedBooking, ...patch });
         }
         const updatedStats = await apiRequest<HostStats>(
           "/bookings/host/stats",
@@ -1105,9 +1234,10 @@ export default function FreelancerDashboardPage() {
         setStats(updatedStats);
       } else {
         setMyBookings((prev) =>
-          prev.map((item) => (item.id === bookingId ? { ...item, status: "cancelled" } : item))
+          prev.map((item) => (item.id === bookingId ? { ...item, ...patch } : item))
         );
       }
+      showToast("لغو نوبت با موفقیت تایید شد.", "info");
     } catch (err: unknown) {
       setApiError(err instanceof Error ? err.message : "خطا در تایید لغو نوبت");
     } finally {
@@ -1120,18 +1250,20 @@ export default function FreelancerDashboardPage() {
     setApiError("");
     try {
       await apiRequest(`/bookings/${bookingId}/cancel/withdraw`, { method: "POST" }, true);
+      const patch = { status: "confirmed", penalty_amount: 0, refund_amount: 0 };
       if (mode === "host") {
         setBookings((prev) =>
-          prev.map((item) => (item.id === bookingId ? { ...item, status: "confirmed" } : item))
+          prev.map((item) => (item.id === bookingId ? { ...item, ...patch } : item))
         );
         if (selectedBooking && selectedBooking.id === bookingId) {
-          setSelectedBooking({ ...selectedBooking, status: "confirmed" });
+          setSelectedBooking({ ...selectedBooking, ...patch });
         }
       } else {
         setMyBookings((prev) =>
-          prev.map((item) => (item.id === bookingId ? { ...item, status: "confirmed" } : item))
+          prev.map((item) => (item.id === bookingId ? { ...item, ...patch } : item))
         );
       }
+      showToast("درخواست لغو منتفی شد و نوبت تاییدشده باقی ماند.", "info");
     } catch (err: unknown) {
       setApiError(err instanceof Error ? err.message : "خطا در بازگشت از درخواست لغو");
     } finally {
@@ -1150,6 +1282,7 @@ export default function FreelancerDashboardPage() {
         await handleCancelMyBooking(bookingToCancel.booking.id);
       }
       setBookingToCancel(null);
+      showToast("درخواست لغو نوبت ثبت شد.", "info");
     } catch (err: unknown) {
       setModalError(err instanceof Error ? err.message : "خطا در ثبت درخواست لغو");
     } finally {
@@ -1260,6 +1393,33 @@ export default function FreelancerDashboardPage() {
     }
   };
 
+  const handleCleanupExpiredSlots = async () => {
+    if (!userSlug) return;
+    setApiError("");
+    setExpiredCleanupNotice("");
+    setIsCleaningExpiredSlots(true);
+    try {
+      const res = await apiRequest<{ deleted_count: number; deleted_ids: number[] }>(
+        `/users/${userSlug}/slots/expired`,
+        { method: "DELETE" },
+        true
+      );
+      const deletedSet = new Set(res.deleted_ids || []);
+      if (deletedSet.size > 0) {
+        setSlots((prev) => prev.filter((sl) => !deletedSet.has(sl.id)));
+      }
+      setExpiredCleanupNotice(
+        res.deleted_count > 0
+          ? `✓ ${formatPersianNumber(res.deleted_count)} بازه زمانی منقضی‌شده پاکسازی شد.`
+          : "بازه منقضی‌شده قابل حذفی یافت نشد (بازه‌های دارای سابقه رزرو لغوشده برای حفظ تاریخچه نگه داشته می‌شوند)."
+      );
+    } catch (err: unknown) {
+      setApiError(err instanceof Error ? err.message : "خطا در پاکسازی ساعات منقضی‌شده");
+    } finally {
+      setIsCleaningExpiredSlots(false);
+    }
+  };
+
   const openBookingDetails = (b: BookingItem) => {
     setModalError("");
     setMeetingLinkMessage("");
@@ -1294,6 +1454,7 @@ export default function FreelancerDashboardPage() {
         )
       );
       setMeetingLinkMessage("✓ لینک جلسه با موفقیت ذخیره شد.");
+      showToast("لینک جلسه ذخیره شد ✓", "success");
     } catch (err: unknown) {
       setModalError(err instanceof Error ? err.message : "خطا در ذخیره لینک جلسه");
     } finally {
@@ -1613,8 +1774,24 @@ export default function FreelancerDashboardPage() {
     .filter((b) => b.status !== "cancelled" && new Date(b.start_time).getTime() >= Date.now())
     .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
 
-  const renderBookingStatusBadge = (status: string) => {
+  const isPastBookingTime = (startTime: string) =>
+    new Date(startTime).getTime() <= Date.now();
+
+  const renderBookingStatusBadge = (status: string, startTime?: string) => {
     if (status === "confirmed") {
+      if (startTime && isPastBookingTime(startTime)) {
+        return (
+          <span
+            className={
+              isDark
+                ? "inline-block whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-500/20 text-slate-300"
+                : "inline-block whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-200/80 text-slate-700"
+            }
+          >
+            گذشته (تاریخچه)
+          </span>
+        );
+      }
       return (
         <span
           className={
@@ -2281,7 +2458,7 @@ export default function FreelancerDashboardPage() {
                               {formatDateTime(b.start_time)}
                             </td>
                             <td className="py-3.5 px-2">
-                              {renderBookingStatusBadge(b.status)}
+                              {renderBookingStatusBadge(b.status, b.start_time)}
                             </td>
                             <td className="py-3.5 px-2">
                               <button
@@ -2371,7 +2548,159 @@ export default function FreelancerDashboardPage() {
               {filteredBookings.length === 0 ? (
                 <p className="text-xs opacity-70 py-6 text-center">موردی برای نمایش وجود ندارد.</p>
               ) : (
-                <div className="overflow-x-auto">
+                <>
+                  {/* نمای کارتی موبایل برای رزروهای دریافتی */}
+                  <div className="md:hidden space-y-3">
+                    {filteredBookings.map((b, index) => {
+                      const payMeta = getPaymentStatusMeta(b);
+                      return (
+                        <div
+                          key={`mobile-host-${b.id}`}
+                          className={
+                            isDark
+                              ? "p-4 rounded-2xl border border-white/10 bg-white/5 space-y-3 text-xs"
+                              : "p-4 rounded-2xl border border-[#98D8D0]/50 bg-[#F2F8F6]/70 space-y-3 text-xs"
+                          }
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="opacity-65 font-bold">#{formatPersianNumber(index + 1)}</span>
+                                <span className="font-bold text-sm truncate">{b.client_name}</span>
+                              </div>
+                              <p className="opacity-80 mt-0.5 truncate">
+                                {getServiceTitleById(b.service_id, b.service_title)}
+                              </p>
+                            </div>
+                            <div className="shrink-0">{renderBookingStatusBadge(b.status, b.start_time)}</div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span className="opacity-80">{formatDateTime(b.start_time)}</span>
+                            {payMeta.tone !== "neutral" && (
+                              <span
+                                className={
+                                  payMeta.tone === "emerald"
+                                    ? isDark
+                                      ? "text-emerald-400 font-semibold"
+                                      : "text-emerald-700 font-semibold"
+                                    : payMeta.tone === "amber"
+                                    ? isDark
+                                      ? "text-amber-400 font-semibold"
+                                      : "text-amber-700 font-semibold"
+                                    : isDark
+                                    ? "text-slate-300 font-semibold"
+                                    : "text-slate-600 font-semibold"
+                                }
+                              >
+                                {payMeta.label}
+                              </span>
+                            )}
+                          </div>
+
+                          {b.tracking_code && (
+                            <div className="flex items-center justify-between gap-2 text-[11px]">
+                              <span className="opacity-70">کد پیگیری:</span>
+                              <span dir="ltr" className="font-mono font-semibold opacity-90">
+                                {b.tracking_code}
+                              </span>
+                            </div>
+                          )}
+
+                          <div
+                            className={
+                              isDark
+                                ? "pt-2.5 border-t border-white/10 flex flex-wrap items-center gap-1.5"
+                                : "pt-2.5 border-t border-[#98D8D0]/40 flex flex-wrap items-center gap-1.5"
+                            }
+                          >
+                            <button
+                              type="button"
+                              onClick={() => openBookingDetails(b)}
+                              className={
+                                isDark
+                                  ? "px-2.5 py-1.5 rounded-xl text-xs bg-[#1D8B94]/25 hover:bg-[#1D8B94] text-[#98D8D0] hover:text-white cursor-pointer transition"
+                                  : "px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-[#1D8B94]/15 hover:bg-[#1D8B94] text-[#1D8B94] hover:text-white cursor-pointer transition"
+                              }
+                            >
+                              جزئیات
+                            </button>
+                            {b.status === "confirmed" && !isPastBookingTime(b.start_time) ? (
+                              <button
+                                type="button"
+                                onClick={() => setBookingToCancel({ booking: b, mode: "host" })}
+                                className={
+                                  isDark
+                                    ? "px-2.5 py-1.5 rounded-xl text-xs bg-rose-500/15 hover:bg-rose-500 text-rose-300 hover:text-white cursor-pointer transition"
+                                    : "px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500 text-rose-700 hover:text-white cursor-pointer transition"
+                                }
+                              >
+                                درخواست لغو
+                              </button>
+                            ) : b.status === "cancel_pending_client" ? (
+                              <button
+                                type="button"
+                                disabled={busyBookingId === b.id}
+                                onClick={() => handleWithdrawCancel(b.id, "host")}
+                                className={
+                                  isDark
+                                    ? "px-2.5 py-1.5 rounded-xl text-xs bg-amber-500/15 hover:bg-amber-500 disabled:opacity-50 text-amber-300 hover:text-white cursor-pointer transition"
+                                    : "px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500 disabled:opacity-50 text-amber-800 hover:text-white cursor-pointer transition"
+                                }
+                              >
+                                انصراف از لغو
+                              </button>
+                            ) : b.status === "cancel_pending_host" ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busyBookingId === b.id}
+                                  onClick={() => handleApproveCancel(b.id, "host")}
+                                  className={
+                                    isDark
+                                      ? "px-2.5 py-1.5 rounded-xl text-xs bg-rose-500/15 hover:bg-rose-500 disabled:opacity-50 text-rose-300 hover:text-white cursor-pointer transition"
+                                      : "px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500 disabled:opacity-50 text-rose-700 hover:text-white cursor-pointer transition"
+                                  }
+                                >
+                                  تایید لغو
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyBookingId === b.id}
+                                  onClick={() => handleWithdrawCancel(b.id, "host")}
+                                  className={
+                                    isDark
+                                      ? "px-2.5 py-1.5 rounded-xl text-xs bg-emerald-500/15 hover:bg-emerald-500 disabled:opacity-50 text-emerald-300 hover:text-white cursor-pointer transition"
+                                      : "px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500/15 hover:bg-emerald-600 disabled:opacity-50 text-emerald-700 hover:text-white cursor-pointer transition"
+                                  }
+                                >
+                                  رد لغو
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busyBookingId === b.id}
+                                onClick={() => {
+                                  setModalError("");
+                                  setHistoryToDelete({ booking: b, mode: "host" });
+                                }}
+                                className={
+                                  isDark
+                                    ? "px-2.5 py-1.5 rounded-xl text-xs bg-white/10 hover:bg-rose-500 disabled:opacity-50 text-rose-300 hover:text-white border border-rose-500/25 cursor-pointer transition"
+                                    : "px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-rose-50 hover:bg-rose-500 disabled:opacity-50 text-rose-700 hover:text-white border border-rose-500/30 cursor-pointer transition"
+                                }
+                              >
+                                حذف از تاریخچه
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="hidden md:block overflow-x-auto">
                   <table className="w-full min-w-[900px] table-fixed text-right text-xs sm:text-sm">
                     <thead>
                       <tr className={isDark ? "border-b border-white/10 text-[#98D8D0]/80" : "border-b border-[#98D8D0]/40 text-[#0A3D4A]/80"}>
@@ -2403,7 +2732,7 @@ export default function FreelancerDashboardPage() {
                           </td>
                           <td className="py-3.5 px-2">
                             <div className="flex flex-col items-start gap-1">
-                              {renderBookingStatusBadge(b.status)}
+                              {renderBookingStatusBadge(b.status, b.start_time)}
                               {(() => {
                                 const payMeta = getPaymentStatusMeta(b);
                                 if (payMeta.tone === "neutral") return null;
@@ -2442,7 +2771,7 @@ export default function FreelancerDashboardPage() {
                               >
                                 جزئیات
                               </button>
-                              {b.status === "confirmed" ? (
+                              {b.status === "confirmed" && !isPastBookingTime(b.start_time) ? (
                                 <button
                                   type="button"
                                   onClick={() => setBookingToCancel({ booking: b, mode: "host" })}
@@ -2517,7 +2846,8 @@ export default function FreelancerDashboardPage() {
                       ))}
                     </tbody>
                   </table>
-                </div>
+                  </div>
+                </>
               )}
             </div>
           )}
@@ -2562,7 +2892,216 @@ export default function FreelancerDashboardPage() {
                   </a>
                 </div>
               ) : (
-                <div className="overflow-x-auto">
+                <>
+                  {/* نمای کارتی موبایل برای نوبت‌های من */}
+                  <div className="md:hidden space-y-3">
+                    {myBookings.map((b, index) => {
+                      const payMeta = getPaymentStatusMeta(b);
+                      return (
+                        <div
+                          key={`mobile-client-${b.id}`}
+                          className={
+                            isDark
+                              ? "p-4 rounded-2xl border border-white/10 bg-white/5 space-y-3 text-xs"
+                              : "p-4 rounded-2xl border border-[#98D8D0]/50 bg-[#F2F8F6]/70 space-y-3 text-xs"
+                          }
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="opacity-65 font-bold">#{formatPersianNumber(index + 1)}</span>
+                                {b.host_slug ? (
+                                  <a
+                                    href={`/book/${b.host_slug}`}
+                                    className={
+                                      isDark
+                                        ? "font-bold text-sm text-[#98D8D0] hover:underline truncate"
+                                        : "font-bold text-sm text-[#1D8B94] hover:underline truncate"
+                                    }
+                                  >
+                                    {b.host_name}
+                                  </a>
+                                ) : (
+                                  <span className="font-bold text-sm truncate">{b.host_name}</span>
+                                )}
+                              </div>
+                              <p className="opacity-80 mt-0.5 truncate">
+                                {getServiceTitleById(b.service_id, b.service_title)}
+                              </p>
+                            </div>
+                            <div className="shrink-0">{renderBookingStatusBadge(b.status, b.start_time)}</div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <span className="opacity-80">{formatDateTime(b.start_time)}</span>
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold">{formatPrice(b.price)}</span>
+                              {payMeta.tone !== "neutral" && (
+                                <span
+                                  className={
+                                    payMeta.tone === "emerald"
+                                      ? isDark
+                                        ? "text-emerald-400 font-semibold"
+                                        : "text-emerald-700 font-semibold"
+                                      : payMeta.tone === "amber"
+                                      ? isDark
+                                        ? "text-amber-400 font-semibold"
+                                        : "text-amber-700 font-semibold"
+                                      : isDark
+                                      ? "text-slate-300 font-semibold"
+                                      : "text-slate-600 font-semibold"
+                                  }
+                                >
+                                  ({payMeta.label})
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div
+                            className={
+                              isDark
+                                ? "pt-2.5 border-t border-white/10 flex flex-wrap items-center gap-1.5"
+                                : "pt-2.5 border-t border-[#98D8D0]/40 flex flex-wrap items-center gap-1.5"
+                            }
+                          >
+                            {b.payment_status === "PENDING" &&
+                              b.status === "confirmed" &&
+                              !isPastBookingTime(b.start_time) && (
+                                <button
+                                  type="button"
+                                  disabled={busyBookingId === b.id}
+                                  onClick={() => {
+                                    setModalError("");
+                                    setDashboardTrackingCode("");
+                                    setIsDashboardCardCopied(false);
+                                    setBookingToPay(b);
+                                  }}
+                                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white cursor-pointer transition"
+                                >
+                                  ثبت پرداخت کارت‌به‌کارت
+                                </button>
+                              )}
+                            {b.meeting_link && b.status !== "cancelled" && b.payment_status !== "PENDING" && (
+                              <a
+                                href={b.meeting_link}
+                                target="_blank"
+                                rel="noreferrer"
+                                className={
+                                  isDark
+                                    ? "px-3 py-1.5 rounded-xl text-xs bg-[#1D8B94]/25 hover:bg-[#1D8B94] text-[#98D8D0] hover:text-white transition"
+                                    : "px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#1D8B94]/15 hover:bg-[#1D8B94] text-[#1D8B94] hover:text-white transition"
+                                }
+                              >
+                                ورود به جلسه ↗
+                              </a>
+                            )}
+                            {b.status !== "cancelled" &&
+                              b.payment_status !== "PENDING" &&
+                              (b.has_review ? (
+                                <span
+                                  className={
+                                    isDark
+                                      ? "px-2.5 py-1 rounded-xl text-[11px] bg-amber-500/15 text-amber-400 font-semibold"
+                                      : "px-2.5 py-1 rounded-xl text-[11px] bg-amber-500/15 text-amber-800 font-semibold"
+                                  }
+                                >
+                                  ★ امتیاز ثبت‌شده
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setModalError("");
+                                    setBookingToReview(b);
+                                    setReviewRating(5);
+                                    setReviewComment("");
+                                  }}
+                                  className={
+                                    isDark
+                                      ? "px-3 py-1.5 rounded-xl text-xs bg-amber-500/15 hover:bg-amber-500 text-amber-300 hover:text-white cursor-pointer transition"
+                                      : "px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500 text-amber-800 hover:text-white cursor-pointer transition"
+                                  }
+                                >
+                                  ثبت امتیاز
+                                </button>
+                              ))}
+                            {b.status === "confirmed" && !isPastBookingTime(b.start_time) ? (
+                              <button
+                                type="button"
+                                onClick={() => setBookingToCancel({ booking: b, mode: "client" })}
+                                className={
+                                  isDark
+                                    ? "px-3 py-1.5 rounded-xl text-xs bg-rose-500/15 hover:bg-rose-500 text-rose-300 hover:text-white cursor-pointer transition"
+                                    : "px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500 text-rose-700 hover:text-white cursor-pointer transition"
+                                }
+                              >
+                                درخواست لغو
+                              </button>
+                            ) : b.status === "cancel_pending_host" ? (
+                              <button
+                                type="button"
+                                disabled={busyBookingId === b.id}
+                                onClick={() => handleWithdrawCancel(b.id, "client")}
+                                className={
+                                  isDark
+                                    ? "px-3 py-1.5 rounded-xl text-xs bg-amber-500/15 hover:bg-amber-500 disabled:opacity-50 text-amber-300 hover:text-white cursor-pointer transition"
+                                    : "px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/15 hover:bg-amber-500 disabled:opacity-50 text-amber-800 hover:text-white cursor-pointer transition"
+                                }
+                              >
+                                انصراف از لغو
+                              </button>
+                            ) : b.status === "cancel_pending_client" ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busyBookingId === b.id}
+                                  onClick={() => handleApproveCancel(b.id, "client")}
+                                  className={
+                                    isDark
+                                      ? "px-3 py-1.5 rounded-xl text-xs bg-rose-500/15 hover:bg-rose-500 disabled:opacity-50 text-rose-300 hover:text-white cursor-pointer transition"
+                                      : "px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500 disabled:opacity-50 text-rose-700 hover:text-white cursor-pointer transition"
+                                  }
+                                >
+                                  تایید لغو
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyBookingId === b.id}
+                                  onClick={() => handleWithdrawCancel(b.id, "client")}
+                                  className={
+                                    isDark
+                                      ? "px-3 py-1.5 rounded-xl text-xs bg-emerald-500/15 hover:bg-emerald-500 disabled:opacity-50 text-emerald-300 hover:text-white cursor-pointer transition"
+                                      : "px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500/15 hover:bg-emerald-600 disabled:opacity-50 text-emerald-700 hover:text-white cursor-pointer transition"
+                                  }
+                                >
+                                  رد لغو
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busyBookingId === b.id}
+                                onClick={() => {
+                                  setModalError("");
+                                  setHistoryToDelete({ booking: b, mode: "client" });
+                                }}
+                                className={
+                                  isDark
+                                    ? "px-3 py-1.5 rounded-xl text-xs bg-white/10 hover:bg-rose-500 disabled:opacity-50 text-rose-300 hover:text-white border border-rose-500/25 cursor-pointer transition"
+                                    : "px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-50 hover:bg-rose-500 disabled:opacity-50 text-rose-700 hover:text-white border border-rose-500/30 cursor-pointer transition"
+                                }
+                              >
+                                حذف از تاریخچه
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="hidden md:block overflow-x-auto">
                   <table className="w-full min-w-[960px] table-fixed text-right text-xs sm:text-sm">
                     <thead>
                       <tr className={isDark ? "border-b border-white/10 text-[#98D8D0]/80" : "border-b border-[#98D8D0]/40 text-[#0A3D4A]/80"}>
@@ -2631,11 +3170,13 @@ export default function FreelancerDashboardPage() {
                             {formatDateTime(b.start_time)}
                           </td>
                           <td className="py-3.5 px-2">
-                            {renderBookingStatusBadge(b.status)}
+                            {renderBookingStatusBadge(b.status, b.start_time)}
                           </td>
                           <td className="py-3.5 px-2">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              {b.payment_status === "PENDING" && b.status === "confirmed" && (
+                              {b.payment_status === "PENDING" &&
+                                b.status === "confirmed" &&
+                                !isPastBookingTime(b.start_time) && (
                                 <button
                                   type="button"
                                   disabled={busyBookingId === b.id}
@@ -2694,7 +3235,7 @@ export default function FreelancerDashboardPage() {
                                     ثبت امتیاز
                                   </button>
                                 ))}
-                              {b.status === "confirmed" ? (
+                              {b.status === "confirmed" && !isPastBookingTime(b.start_time) ? (
                                 <button
                                   type="button"
                                   onClick={() => setBookingToCancel({ booking: b, mode: "client" })}
@@ -2769,7 +3310,8 @@ export default function FreelancerDashboardPage() {
                       ))}
                     </tbody>
                   </table>
-                </div>
+                  </div>
+                </>
               )}
             </div>
           )}
@@ -3471,7 +4013,22 @@ export default function FreelancerDashboardPage() {
                     </h2>
 
                     {isLoadingSlots ? (
-                      <p className="text-xs opacity-70">در حال بارگذاری بازه‌ها...</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        {[1, 2, 3].map((n) => (
+                          <div
+                            key={n}
+                            className={
+                              isDark
+                                ? "h-24 animate-pulse rounded-2xl border border-white/10 bg-white/5 p-4 space-y-2.5"
+                                : "h-24 animate-pulse rounded-2xl border border-[#98D8D0]/40 bg-white/80 p-4 space-y-2.5"
+                            }
+                          >
+                            <div className={isDark ? "h-3.5 w-1/2 rounded bg-white/10" : "h-3.5 w-1/2 rounded bg-[#98D8D0]/35"} />
+                            <div className={isDark ? "h-4 w-2/3 rounded bg-white/10" : "h-4 w-2/3 rounded bg-[#98D8D0]/30"} />
+                            <div className={isDark ? "h-3 w-1/4 rounded bg-white/10" : "h-3 w-1/4 rounded bg-[#98D8D0]/25"} />
+                          </div>
+                        ))}
+                      </div>
                     ) : slots.length === 0 ? (
                       <p className="text-xs opacity-70 py-4">
                         هنوز بازه زمانی ثبت نشده است.
@@ -3513,9 +4070,16 @@ export default function FreelancerDashboardPage() {
                         }
                       };
 
+                      const nowMs = Date.now();
+                      const upcomingSlots = slots.filter(
+                        (sl) => new Date(sl.start_time).getTime() > nowMs
+                      );
+                      const pastSlotsCount = slots.length - upcomingSlots.length;
+                      const displayedSlots = showPastSlots ? slots : upcomingSlots;
+
                       const dayGroups: { key: string; label: string; items: TimeSlotItem[] }[] = [];
                       const groupMap = new Map<string, { key: string; label: string; items: TimeSlotItem[] }>();
-                      for (const sl of slots) {
+                      for (const sl of displayedSlots) {
                         const key = getDayKey(sl.start_time);
                         let grp = groupMap.get(key);
                         if (!grp) {
@@ -3534,50 +4098,124 @@ export default function FreelancerDashboardPage() {
                           : dayGroups[0]?.key || "ALL";
                       const visibleSlots =
                         activeDayKey === "ALL"
-                          ? slots
+                          ? displayedSlots
                           : dayGroups.find((g) => g.key === activeDayKey)?.items || [];
+                      const expiredUnbookedCount = slots.filter(
+                        (sl) => !sl.is_booked && new Date(sl.start_time).getTime() <= nowMs
+                      ).length;
 
                       return (
                         <div className="space-y-4">
-                          <div className="flex flex-wrap gap-2">
-                            {dayGroups.map((group) => {
-                              const isActive = activeDayKey === group.key;
-                              return (
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap gap-2">
+                              {dayGroups.map((group) => {
+                                const isActive = activeDayKey === group.key;
+                                return (
+                                  <button
+                                    key={group.key}
+                                    type="button"
+                                    onClick={() => setSelectedScheduleDayKey(group.key)}
+                                    className={
+                                      isActive
+                                        ? "px-3.5 py-2 rounded-xl text-xs font-bold bg-[#1D8B94] text-white border border-[#4FB8B4] shadow-sm cursor-pointer transition"
+                                        : isDark
+                                        ? "px-3.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/15 text-[#98D8D0] border border-white/10 cursor-pointer transition"
+                                        : "px-3.5 py-2 rounded-xl text-xs font-medium bg-white hover:bg-[#E2F4F0] text-[#0A3D4A] border border-[#98D8D0]/50 cursor-pointer transition"
+                                    }
+                                  >
+                                    {group.label}{" "}
+                                    <span className="opacity-75">
+                                      ({formatPersianNumber(group.items.length)})
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                              {dayGroups.length > 1 && (
                                 <button
-                                  key={group.key}
                                   type="button"
-                                  onClick={() => setSelectedScheduleDayKey(group.key)}
+                                  onClick={() => setSelectedScheduleDayKey("ALL")}
                                   className={
-                                    isActive
+                                    activeDayKey === "ALL"
                                       ? "px-3.5 py-2 rounded-xl text-xs font-bold bg-[#1D8B94] text-white border border-[#4FB8B4] shadow-sm cursor-pointer transition"
                                       : isDark
-                                      ? "px-3.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/15 text-[#98D8D0] border border-white/10 cursor-pointer transition"
-                                      : "px-3.5 py-2 rounded-xl text-xs font-medium bg-white hover:bg-[#E2F4F0] text-[#0A3D4A] border border-[#98D8D0]/50 cursor-pointer transition"
+                                      ? "px-3.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/15 text-[#E2F4F0]/75 border border-white/10 cursor-pointer transition"
+                                      : "px-3.5 py-2 rounded-xl text-xs font-medium bg-white hover:bg-[#E2F4F0] text-[#0A3D4A]/75 border border-[#98D8D0]/50 cursor-pointer transition"
                                   }
                                 >
-                                  {group.label}{" "}
-                                  <span className="opacity-75">
-                                    ({formatPersianNumber(group.items.length)})
-                                  </span>
+                                  همه روزها ({formatPersianNumber(displayedSlots.length)})
                                 </button>
-                              );
-                            })}
-                            {dayGroups.length > 1 && (
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              {pastSlotsCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setShowPastSlots((prev) => !prev)}
+                                  className={
+                                    isDark
+                                      ? "px-3 py-1.5 rounded-xl text-[11px] font-semibold bg-white/5 hover:bg-white/15 text-[#E2F4F0]/80 border border-white/15 cursor-pointer transition shrink-0"
+                                      : "px-3 py-1.5 rounded-xl text-[11px] font-semibold bg-[#F2F8F6] hover:bg-[#E2F4F0] text-[#0A3D4A] border border-[#98D8D0]/60 cursor-pointer transition shrink-0"
+                                  }
+                                >
+                                  {showPastSlots
+                                    ? "پنهان کردن بازه‌های گذشته"
+                                    : `نمایش بازه‌های گذشته (${formatPersianNumber(pastSlotsCount)})`}
+                                </button>
+                              )}
+                              {expiredUnbookedCount > 0 ? (
+                                <button
+                                  type="button"
+                                  disabled={isCleaningExpiredSlots}
+                                  onClick={handleCleanupExpiredSlots}
+                                  className={
+                                    isDark
+                                      ? "px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-500/15 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-400/30 disabled:opacity-60 cursor-pointer transition shrink-0"
+                                      : "px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-500/10 hover:bg-rose-500 text-rose-700 hover:text-white border border-rose-300 disabled:opacity-60 cursor-pointer transition shrink-0"
+                                  }
+                                >
+                                  {isCleaningExpiredSlots
+                                    ? "در حال پاکسازی..."
+                                    : `پاکسازی ساعات منقضی‌شده (${formatPersianNumber(expiredUnbookedCount)})`}
+                                </button>
+                              ) : slots.length > 0 ? (
+                                <span
+                                  className={
+                                    isDark
+                                      ? "px-3 py-1.5 rounded-xl text-[11px] font-medium bg-emerald-500/10 text-emerald-300 border border-emerald-400/20 shrink-0"
+                                      : "px-3 py-1.5 rounded-xl text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0"
+                                  }
+                                >
+                                  ✓ ساعت منقضیِ خالی وجود ندارد
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+
+                          {visibleSlots.length === 0 && !showPastSlots && (
+                            <p className="text-xs opacity-70 py-4">
+                              بازه زمانی پیش‌رویی ثبت نشده است.
+                            </p>
+                          )}
+
+                          {expiredCleanupNotice && (
+                            <div
+                              className={
+                                isDark
+                                  ? "p-3 rounded-xl border border-emerald-400/30 bg-emerald-500/10 text-emerald-300 text-xs flex items-center justify-between gap-2"
+                                  : "p-3 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs flex items-center justify-between gap-2"
+                              }
+                            >
+                              <span>{expiredCleanupNotice}</span>
                               <button
                                 type="button"
-                                onClick={() => setSelectedScheduleDayKey("ALL")}
-                                className={
-                                  activeDayKey === "ALL"
-                                    ? "px-3.5 py-2 rounded-xl text-xs font-bold bg-[#1D8B94] text-white border border-[#4FB8B4] shadow-sm cursor-pointer transition"
-                                    : isDark
-                                    ? "px-3.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/15 text-[#E2F4F0]/75 border border-white/10 cursor-pointer transition"
-                                    : "px-3.5 py-2 rounded-xl text-xs font-medium bg-white hover:bg-[#E2F4F0] text-[#0A3D4A]/75 border border-[#98D8D0]/50 cursor-pointer transition"
-                                }
+                                onClick={() => setExpiredCleanupNotice("")}
+                                className="px-2 py-0.5 rounded-lg hover:bg-black/10 cursor-pointer shrink-0"
                               >
-                                همه روزها ({formatPersianNumber(slots.length)})
+                                ✕
                               </button>
-                            )}
-                          </div>
+                            </div>
+                          )}
 
                           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                             {visibleSlots.map((slot) => {
@@ -3652,17 +4290,22 @@ export default function FreelancerDashboardPage() {
 
           {/* تب ۵: ویرایش پروفایل و عنوان تخصصی */}
           {activeTab === "profile" && (() => {
-            const completionChecks = [
-              Boolean(userName.trim()),
-              Boolean(userHeadline.trim()),
-              Boolean(userBio.trim()),
-              Boolean(userPhone.trim()),
-              services.length > 0,
+            const completionItems = [
+              { label: "نام کامل", weight: 10, done: Boolean(userName.trim() && userSlug.trim()) },
+              { label: "تصویر پروفایل", weight: 10, done: Boolean(savedAvatarUrl.trim()) },
+              { label: "شماره موبایل", weight: 10, done: Boolean(userPhone.trim()) },
+              { label: "عنوان تخصصی", weight: 15, done: Boolean(userHeadline.trim()) },
+              { label: "درباره من", weight: 15, done: Boolean(userBio.trim()) },
+              { label: "استان و شهر", weight: 10, done: savedProfileMeta.hasLocation },
+              { label: "تحصیلات / سابقه", weight: 10, done: savedProfileMeta.hasExperienceOrEdu },
+              { label: "کارت بانکی تسویه", weight: 10, done: savedProfileMeta.hasBankCard },
+              { label: "تعریف خدمت", weight: 10, done: services.length > 0 },
             ];
             const bioWordCount = profileBio.trim() ? profileBio.trim().split(/\s+/).length : 0;
             const bioRemainingWords = Math.max(0, 150 - bioWordCount);
-            const completionPercent = Math.round(
-              (completionChecks.filter(Boolean).length / completionChecks.length) * 100
+            const completionPercent = completionItems.reduce(
+              (acc, item) => acc + (item.done ? item.weight : 0),
+              0
             );
             const headlineSuggestions = [
               "مشاور کسب‌وکار و استراتژی",
@@ -3820,13 +4463,7 @@ export default function FreelancerDashboardPage() {
                       />
                     </div>
                     <div className="flex flex-wrap gap-1.5 pt-1">
-                      {[
-                        { label: "نام کامل", done: completionChecks[0] },
-                        { label: "عنوان تخصصی", done: completionChecks[1] },
-                        { label: "درباره من", done: completionChecks[2] },
-                        { label: "شماره موبایل", done: completionChecks[3] },
-                        { label: "تعریف خدمت", done: completionChecks[4] },
-                      ].map((item) => (
+                      {completionItems.map((item) => (
                         <span
                           key={item.label}
                           className={
@@ -3839,7 +4476,7 @@ export default function FreelancerDashboardPage() {
                               : "text-[11px] px-2.5 py-0.5 rounded-full bg-white text-[#0A3D4A]/65 border border-[#98D8D0]/40"
                           }
                         >
-                          {item.done ? "✓" : "○"} {item.label} (۲۰٪)
+                          {item.done ? "✓" : "○"} {item.label} ({formatPersianNumber(item.weight)}٪)
                         </span>
                       ))}
                     </div>
@@ -4538,7 +5175,7 @@ export default function FreelancerDashboardPage() {
               </div>
               <div className="flex justify-between items-center gap-2">
                 <span className="opacity-70 shrink-0">وضعیت نوبت:</span>
-                <div className="min-w-0">{renderBookingStatusBadge(selectedBooking.status)}</div>
+                <div className="min-w-0">{renderBookingStatusBadge(selectedBooking.status, selectedBooking.start_time)}</div>
               </div>
               <div className="flex justify-between gap-2">
                 <span className="opacity-70 shrink-0">وضعیت مالی:</span>
@@ -4566,11 +5203,31 @@ export default function FreelancerDashboardPage() {
                 })()}
               </div>
               {selectedBooking.tracking_code && (
-                <div className="flex justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
                   <span className="opacity-70 shrink-0">کد پیگیری کارت‌به‌کارت:</span>
-                  <strong dir="ltr" className="min-w-0 break-words text-left font-mono">
-                    {selectedBooking.tracking_code}
-                  </strong>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <strong
+                      dir="ltr"
+                      className={
+                        isDark
+                          ? "px-2 py-0.5 rounded-lg bg-white/10 text-[#98D8D0] text-xs font-mono truncate"
+                          : "px-2 py-0.5 rounded-lg bg-[#E2F4F0] text-[#0A3D4A] text-xs font-mono truncate"
+                      }
+                    >
+                      {selectedBooking.tracking_code}
+                    </strong>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyTrackingCode(selectedBooking.tracking_code || "")}
+                      className={
+                        isDark
+                          ? "px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-[#1D8B94]/30 hover:bg-[#1D8B94] text-[#98D8D0] hover:text-white cursor-pointer transition shrink-0"
+                          : "px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-[#1D8B94]/15 hover:bg-[#1D8B94] text-[#1D8B94] hover:text-white cursor-pointer transition shrink-0"
+                      }
+                    >
+                      {copiedTrackingCode ? "کپی شد ✓" : "کپی"}
+                    </button>
+                  </div>
                 </div>
               )}
               {selectedBooking.notes && (
@@ -4657,7 +5314,7 @@ export default function FreelancerDashboardPage() {
             </div>
 
             <div className="pt-3 flex flex-wrap items-center justify-end gap-2">
-              {selectedBooking.status === "confirmed" && (
+              {selectedBooking.status === "confirmed" && !isPastBookingTime(selectedBooking.start_time) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -5372,6 +6029,37 @@ export default function FreelancerDashboardPage() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* نوتیفیکیشن Toast شناور گوشه صفحه */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 left-5 z-[60] max-w-[calc(100vw-2.5rem)] px-4 py-3 rounded-2xl border shadow-2xl backdrop-blur-xl flex items-center gap-3 text-xs font-semibold transition ${
+            toast.tone === "error"
+              ? isDark
+                ? "bg-rose-950/90 border-rose-400/40 text-rose-200"
+                : "bg-rose-50/95 border-rose-300 text-rose-800"
+              : toast.tone === "info"
+              ? isDark
+                ? "bg-[#04222B]/95 border-[#4FB8B4]/45 text-[#E2F4F0]"
+                : "bg-white/95 border-[#1D8B94]/40 text-[#04222B]"
+              : isDark
+              ? "bg-emerald-950/90 border-emerald-400/40 text-emerald-200"
+              : "bg-emerald-50/95 border-emerald-300 text-emerald-800"
+          }`}
+        >
+          <span className="leading-relaxed">{toast.text}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="بستن پیام"
+            className="px-1.5 py-0.5 rounded-lg hover:bg-black/15 cursor-pointer shrink-0 opacity-75 hover:opacity-100"
+          >
+            ✕
+          </button>
         </div>
       )}
     </div>

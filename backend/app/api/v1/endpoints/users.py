@@ -344,6 +344,42 @@ def delete_user_service(
     return {"message": "Service deleted successfully."}
 
 
+@router.delete("/{slug}/slots/expired", status_code=status.HTTP_200_OK)
+def delete_expired_user_slots(
+    slug: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """حذف یک‌جای بازه‌های زمانی منقضی‌شده و رزرو نشده (با حفظ بازه‌های دارای تاریخچه رزرو)."""
+    user = get_user_by_slug(db, slug=slug.lower().strip())
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    if user.id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not enough permissions to delete expired time slots.",
+        )
+
+    now = datetime.now(timezone.utc)
+    stmt = select(TimeSlot).where(
+        TimeSlot.user_id == user.id,
+        TimeSlot.is_booked.is_(False),
+        TimeSlot.start_time <= now,
+        ~TimeSlot.bookings.any(),
+    )
+    expired_slots = list(db.scalars(stmt).all())
+    deleted_ids = [s.id for s in expired_slots]
+    for slot in expired_slots:
+        db.delete(slot)
+    if deleted_ids:
+        db.commit()
+
+    return {
+        "deleted_count": len(deleted_ids),
+        "deleted_ids": deleted_ids,
+    }
+
+
 @router.delete("/{slug}/slots/{slot_id}", status_code=status.HTTP_200_OK)
 def delete_user_slot(
     slug: str,

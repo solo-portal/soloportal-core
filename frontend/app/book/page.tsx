@@ -53,6 +53,7 @@ export default function SpecialistsSearchPage() {
   const [currentUser, setCurrentUser] = useState<StoredUser | null>(null);
 
   const [query, setQuery] = useState("");
+  const [onlyAvailable, setOnlyAvailable] = useState(false);
   const [users, setUsers] = useState<SpecialistUser[]>([]);
   const [currentPage, setCurrentPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -165,8 +166,11 @@ export default function SpecialistsSearchPage() {
     return <div className="min-h-screen bg-transparent" />;
   }
 
-  // حذف خودِ کاربر لاگین‌شده از لیست متخصصان قابل رزرو
+  // حذف خودِ کاربر لاگین‌شده از لیست متخصصان قابل رزرو + فیلتر اختیاری دارای وقت آزاد
   const visibleUsers = users.filter((u) => {
+    if (onlyAvailable && (u.available_slots_count ?? 0) <= 0) {
+      return false;
+    }
     if (!currentUser) return true;
     if (currentUser.slug && u.slug === currentUser.slug) return false;
     if (currentUser.id !== undefined && u.id !== undefined && Number(u.id) === Number(currentUser.id)) {
@@ -400,6 +404,24 @@ export default function SpecialistsSearchPage() {
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => {
+                setOnlyAvailable((prev) => !prev);
+                setCurrentPage(1);
+              }}
+              className={
+                onlyAvailable
+                  ? isDark
+                    ? "px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/25 border border-emerald-400/50 text-emerald-300 shadow-sm cursor-pointer transition"
+                    : "px-3 py-1 rounded-full text-xs font-bold bg-emerald-600 border border-emerald-600 text-white shadow-sm cursor-pointer transition"
+                  : isDark
+                  ? "px-3 py-1 rounded-full text-xs font-medium bg-white/5 hover:bg-emerald-500/15 border border-white/15 text-[#E2F4F0]/80 cursor-pointer transition"
+                  : "px-3 py-1 rounded-full text-xs font-medium bg-white/90 hover:bg-emerald-50 border border-[#98D8D0]/60 text-[#0A3D4A] cursor-pointer transition"
+              }
+            >
+              {onlyAvailable ? "✓ فقط دارای وقت آزاد" : "● فقط دارای وقت آزاد"}
+            </button>
           </div>
         </div>
 

@@ -45,6 +45,14 @@ const ERROR_TRANSLATIONS: Record<string, string> = {
   "User with this email or slug already exists.": "حساب کاربری با این ایمیل یا اسلاگ قبلاً ثبت شده است.",
   "Time slot not found.": "بازه زمانی مورد نظر یافت نشد.",
   "Service not found.": "خدمت مورد نظر یافت نشد.",
+  "This time slot is already booked, invalid for this service, or does not exist.": "این بازه زمانی قبلاً رزرو شده یا دیگر در دسترس نیست.",
+  "Only the host can approve this cancellation request.": "فقط متخصص می‌تواند این درخواست لغو را تایید کند.",
+  "Only the client can approve this cancellation request.": "فقط مراجع می‌تواند این درخواست لغو را تایید کند.",
+  "Only the host can update the meeting link.": "فقط متخصص می‌تواند لینک جلسه را ویرایش کند.",
+  "Only the booking client can complete payment.": "فقط مراجع ثبت‌کننده نوبت می‌تواند پرداخت را انجام دهد.",
+  "Only the booking client can cancel unpaid checkout.": "فقط مراجع ثبت‌کننده می‌تواند پرداخت ناتمام را لغو کند.",
+  "Only the booking client can submit a review.": "فقط مراجع ثبت‌کننده می‌تواند امتیاز و نظر ثبت کند.",
+  "Host not found for this booking.": "اطلاعات متخصص برای این نوبت یافت نشد.",
 };
 
 function localizeErrorMessage(raw: string): string {

@@ -129,6 +129,16 @@ def cancel_booking(db: Session, booking: Booking) -> Booking:
 
 
 def delete_cancelled_booking(db: Session, booking: Booking) -> None:
-    """حذف فیزیکی یک رزرو لغوشده از تاریخچه."""
+    """حذف فیزیکی یک رزرو لغوشده یا تاریخ‌گذشته از تاریخچه (و پاکسازی اسلات منقضی بدون سابقه دیگر)."""
+    slot_id = booking.slot_id
     db.delete(booking)
+    db.flush()
+
+    slot = db.get(TimeSlot, slot_id)
+    if slot and ensure_utc(slot.start_time) <= datetime.now(timezone.utc):
+        remaining = db.scalar(
+            select(Booking.id).where(Booking.slot_id == slot_id).limit(1)
+        )
+        if remaining is None:
+            db.delete(slot)
     db.commit()

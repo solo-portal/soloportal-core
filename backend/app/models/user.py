@@ -19,6 +19,8 @@ class User(Base):
     city: Mapped[str | None] = mapped_column(String(100), nullable=True)
     education: Mapped[str | None] = mapped_column(String(200), nullable=True)
     experience_years: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    bank_card_number: Mapped[str | None] = mapped_column(String(25), nullable=True)
+    bank_card_holder: Mapped[str | None] = mapped_column(String(150), nullable=True)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 

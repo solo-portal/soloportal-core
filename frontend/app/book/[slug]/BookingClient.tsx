@@ -11,7 +11,7 @@ const toEnglishDigits = (val: string) =>
 
 // اطلاعات حساب واسط پلتفرم جهت واریز کارت‌به‌کارت (قابل تنظیم از متغیرهای محیطی)
 const PLATFORM_CARD_NUMBER =
-  process.env.NEXT_PUBLIC_PLATFORM_CARD_NUMBER || "6037-9975-9912-3456";
+  process.env.NEXT_PUBLIC_PLATFORM_CARD_NUMBER || "6037-6976-4456-7411";
 const PLATFORM_CARD_HOLDER =
   process.env.NEXT_PUBLIC_PLATFORM_CARD_HOLDER || "حساب واسط پلتفرم سولوپورتال";
 

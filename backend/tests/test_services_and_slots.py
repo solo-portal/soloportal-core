@@ -226,3 +226,19 @@ def test_expired_slot_rejected_from_public_list_and_booking(client, two_users):
         headers=client_h,
     )
     assert book_expired.status_code == 400
+
+    # پاکسازی یک‌جای ساعات منقضی‌شده توسط شخص دیگر -> 403
+    forbidden_cleanup = client.delete(f"/api/v1/users/{slug}/slots/expired", headers=client_h)
+    assert forbidden_cleanup.status_code == 403
+
+    # پاکسازی یک‌جای ساعات منقضی‌شده توسط صاحب پورتال -> حذف موفق اسلات منقضی‌شده بدون رزرو
+    cleanup = client.delete(f"/api/v1/users/{slug}/slots/expired", headers=host_h)
+    assert cleanup.status_code == 200
+    assert cleanup.json()["deleted_count"] == 1
+    assert expired_slot_id in cleanup.json()["deleted_ids"]
+
+    host_slots_after = client.get(
+        f"/api/v1/users/{slug}/slots?service_id={srv_id}&only_available=false"
+    )
+    assert host_slots_after.status_code == 200
+    assert all(s["id"] != expired_slot_id for s in host_slots_after.json())

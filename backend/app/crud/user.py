@@ -100,6 +100,8 @@ def create_user(db: Session, user_in: UserCreate) -> User:
         city=user_in.city.strip() if user_in.city else None,
         education=user_in.education.strip() if user_in.education else None,
         experience_years=user_in.experience_years,
+        bank_card_number=user_in.bank_card_number,
+        bank_card_holder=user_in.bank_card_holder.strip() if user_in.bank_card_holder else None,
     )
     db.add(db_user)
     db.commit()
@@ -112,8 +114,8 @@ def update_user(db: Session, user: User, user_in: UserUpdate) -> User:
     for field, value in update_data.items():
         if field == "slug" and isinstance(value, str):
             value = value.lower().strip()
-        elif field in ("full_name", "headline", "province", "city", "education", "birth_date") and isinstance(value, str):
-            value = value.strip()
+        elif field in ("full_name", "headline", "province", "city", "education", "birth_date", "bank_card_holder") and isinstance(value, str):
+            value = value.strip() or None if field == "bank_card_holder" else value.strip()
         setattr(user, field, value)
     db.add(user)
     db.commit()
