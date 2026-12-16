@@ -1161,6 +1161,7 @@ export default function FreelancerDashboardPage() {
   const handleCancelBooking = async (bookingId: number) => {
     const res = await apiRequest<{
       status?: string;
+      payment_status?: string;
       penalty_amount?: number;
       refund_amount?: number;
     }>(
@@ -1168,9 +1169,10 @@ export default function FreelancerDashboardPage() {
       { method: "DELETE" },
       true
     );
-    const nextStatus = (res.status || "cancel_pending_client").toLowerCase();
+    const nextStatus = (res.status || "cancelled").toLowerCase();
     const patch = {
       status: nextStatus,
+      ...(res.payment_status ? { payment_status: res.payment_status } : {}),
       ...(typeof res.penalty_amount === "number" ? { penalty_amount: res.penalty_amount } : {}),
       ...(typeof res.refund_amount === "number" ? { refund_amount: res.refund_amount } : {}),
     };
@@ -1180,11 +1182,18 @@ export default function FreelancerDashboardPage() {
     if (selectedBooking && selectedBooking.id === bookingId) {
       setSelectedBooking({ ...selectedBooking, ...patch });
     }
+    const updatedStats = await apiRequest<HostStats>(
+      "/bookings/host/stats",
+      { method: "GET" },
+      true
+    ).catch(() => stats);
+    setStats(updatedStats);
   };
 
   const handleCancelMyBooking = async (bookingId: number) => {
     const res = await apiRequest<{
       status?: string;
+      payment_status?: string;
       penalty_amount?: number;
       refund_amount?: number;
     }>(
@@ -1192,9 +1201,10 @@ export default function FreelancerDashboardPage() {
       { method: "DELETE" },
       true
     );
-    const nextStatus = (res.status || "cancel_pending_host").toLowerCase();
+    const nextStatus = (res.status || "cancelled").toLowerCase();
     const patch = {
       status: nextStatus,
+      ...(res.payment_status ? { payment_status: res.payment_status } : {}),
       ...(typeof res.penalty_amount === "number" ? { penalty_amount: res.penalty_amount } : {}),
       ...(typeof res.refund_amount === "number" ? { refund_amount: res.refund_amount } : {}),
     };
@@ -1282,7 +1292,7 @@ export default function FreelancerDashboardPage() {
         await handleCancelMyBooking(bookingToCancel.booking.id);
       }
       setBookingToCancel(null);
-      showToast("درخواست لغو نوبت ثبت شد.", "info");
+      showToast("نوبت با موفقیت لغو شد و بازه زمانی آزاد گردید.", "info");
     } catch (err: unknown) {
       setModalError(err instanceof Error ? err.message : "خطا در ثبت درخواست لغو");
     } finally {
@@ -2566,6 +2576,7 @@ export default function FreelancerDashboardPage() {
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
                                 <span className="opacity-65 font-bold">#{formatPersianNumber(index + 1)}</span>
+                                <span dir="ltr" className="text-[10px] font-mono opacity-60">SP-{b.id}</span>
                                 <span className="font-bold text-sm truncate">{b.client_name}</span>
                               </div>
                               <p className="opacity-80 mt-0.5 truncate">
@@ -2635,7 +2646,7 @@ export default function FreelancerDashboardPage() {
                                     : "px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500 text-rose-700 hover:text-white cursor-pointer transition"
                                 }
                               >
-                                درخواست لغو
+                                لغو نوبت
                               </button>
                             ) : b.status === "cancel_pending_client" ? (
                               <button
@@ -2716,7 +2727,8 @@ export default function FreelancerDashboardPage() {
                       {filteredBookings.map((b, index) => (
                         <tr key={b.id} className={isDark ? "hover:bg-white/5" : "hover:bg-[#E2F4F0]/50"}>
                           <td className="py-3.5 px-2 font-bold text-xs opacity-80 truncate">
-                            #{formatPersianNumber(index + 1)}
+                            <div>#{formatPersianNumber(index + 1)}</div>
+                            <div dir="ltr" className="text-[10px] font-mono opacity-65">SP-{b.id}</div>
                           </td>
                           <td className="py-3.5 px-2 font-bold truncate" title={b.client_name}>
                             {b.client_name}
@@ -2781,7 +2793,7 @@ export default function FreelancerDashboardPage() {
                                       : "px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500 text-rose-700 hover:text-white cursor-pointer transition shrink-0"
                                   }
                                 >
-                                  درخواست لغو
+                                  لغو نوبت
                                 </button>
                               ) : b.status === "cancel_pending_client" ? (
                                 <button
@@ -2910,6 +2922,7 @@ export default function FreelancerDashboardPage() {
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
                                 <span className="opacity-65 font-bold">#{formatPersianNumber(index + 1)}</span>
+                                <span dir="ltr" className="text-[10px] font-mono opacity-60">SP-{b.id}</span>
                                 {b.host_slug ? (
                                   <a
                                     href={`/book/${b.host_slug}`}
@@ -2996,8 +3009,9 @@ export default function FreelancerDashboardPage() {
                                 ورود به جلسه ↗
                               </a>
                             )}
-                            {b.status !== "cancelled" &&
+                            {b.status === "confirmed" &&
                               b.payment_status !== "PENDING" &&
+                              isPastBookingTime(b.start_time) &&
                               (b.has_review ? (
                                 <span
                                   className={
@@ -3036,7 +3050,7 @@ export default function FreelancerDashboardPage() {
                                     : "px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500 text-rose-700 hover:text-white cursor-pointer transition"
                                 }
                               >
-                                درخواست لغو
+                                لغو نوبت
                               </button>
                             ) : b.status === "cancel_pending_host" ? (
                               <button
@@ -3118,7 +3132,8 @@ export default function FreelancerDashboardPage() {
                       {myBookings.map((b, index) => (
                         <tr key={b.id} className={isDark ? "hover:bg-white/5" : "hover:bg-[#E2F4F0]/50"}>
                           <td className="py-3.5 px-2 font-bold text-xs opacity-80 truncate">
-                            #{formatPersianNumber(index + 1)}
+                            <div>#{formatPersianNumber(index + 1)}</div>
+                            <div dir="ltr" className="text-[10px] font-mono opacity-65">SP-{b.id}</div>
                           </td>
                           <td className="py-3.5 px-2 font-bold truncate" title={b.host_name}>
                             {b.host_slug ? (
@@ -3205,8 +3220,9 @@ export default function FreelancerDashboardPage() {
                                   ورود به جلسه ↗
                                 </a>
                               )}
-                              {b.status !== "cancelled" &&
+                              {b.status === "confirmed" &&
                                 b.payment_status !== "PENDING" &&
+                                isPastBookingTime(b.start_time) &&
                                 (b.has_review ? (
                                   <span
                                     className={
@@ -3245,7 +3261,7 @@ export default function FreelancerDashboardPage() {
                                       : "px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500 text-rose-700 hover:text-white cursor-pointer transition"
                                   }
                                 >
-                                  درخواست لغو
+                                  لغو نوبت
                                 </button>
                               ) : b.status === "cancel_pending_host" ? (
                                 <button
@@ -3672,11 +3688,18 @@ export default function FreelancerDashboardPage() {
                 <div
                   className={
                     isDark
-                      ? "p-6 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-300"
-                      : "p-6 rounded-2xl bg-amber-500/10 border border-amber-500/35 text-xs text-amber-800 font-medium"
+                      ? "p-6 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-300 flex flex-wrap items-center justify-between gap-3"
+                      : "p-6 rounded-2xl bg-amber-500/10 border border-amber-500/35 text-xs text-amber-800 font-medium flex flex-wrap items-center justify-between gap-3"
                   }
                 >
-                  ابتدا در تب «خدمات و تعرفه‌ها» حداقل یک خدمت ایجاد کنید تا بتوانید برای آن بازه زمانی تعریف کنید.
+                  <span>ابتدا در تب «خدمات و تعرفه‌ها» حداقل یک خدمت ایجاد کنید تا بتوانید برای آن بازه زمانی تعریف کنید.</span>
+                  <button
+                    type="button"
+                    onClick={() => selectTab("services")}
+                    className="px-4 py-2 rounded-xl text-xs font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] text-white cursor-pointer transition shrink-0"
+                  >
+                    رفتن به تب خدمات ←
+                  </button>
                 </div>
               ) : (
                 <>
@@ -5118,10 +5141,9 @@ export default function FreelancerDashboardPage() {
             >
               <h3 className="font-bold text-base">
                 جزئیات رزرو{" "}
-                {(() => {
-                  const rowIdx = filteredBookings.findIndex((item) => item.id === selectedBooking.id);
-                  return rowIdx >= 0 ? `(#${formatPersianNumber(rowIdx + 1)})` : "";
-                })()}
+                <span dir="ltr" className="text-xs font-mono opacity-75">
+                  (SP-{selectedBooking.id})
+                </span>
               </h3>
               <button
                 type="button"
@@ -5230,6 +5252,28 @@ export default function FreelancerDashboardPage() {
                   </div>
                 </div>
               )}
+              {((selectedBooking.penalty_amount ?? 0) > 0 || (selectedBooking.refund_amount ?? 0) > 0) && (
+                <div
+                  className={
+                    isDark
+                      ? "p-3 rounded-2xl bg-amber-500/10 border border-amber-400/25 space-y-1.5 text-xs"
+                      : "p-3 rounded-2xl bg-amber-50 border border-amber-300/60 space-y-1.5 text-xs"
+                  }
+                >
+                  <div className="flex justify-between gap-2">
+                    <span className="opacity-75">جریمه لغو:</span>
+                    <strong className={isDark ? "text-rose-300" : "text-rose-700"}>
+                      {formatPrice(selectedBooking.penalty_amount ?? 0)}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="opacity-75">مبلغ قابل عودت به مراجع:</span>
+                    <strong className={isDark ? "text-emerald-300" : "text-emerald-700"}>
+                      {formatPrice(selectedBooking.refund_amount ?? 0)}
+                    </strong>
+                  </div>
+                </div>
+              )}
               {selectedBooking.notes && (
                 <div className="pt-2">
                   <span className="opacity-70 block mb-1">توضیحات مراجع:</span>
@@ -5326,7 +5370,7 @@ export default function FreelancerDashboardPage() {
                   }}
                   className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-500 text-white cursor-pointer"
                 >
-                  درخواست لغو رزرو
+                  لغو این رزرو
                 </button>
               )}
               <button
@@ -5464,7 +5508,7 @@ export default function FreelancerDashboardPage() {
             })()}
 
             <p className="text-[11px] opacity-75 leading-relaxed">
-              با ثبت درخواست لغو، وضعیت نوبت به «در انتظار تایید لغو» تغییر می‌کند و تا زمان تایید طرف مقابل، بازه زمانی آزاد نمی‌شود. پس از تایید، مبلغ قابل عودت از حساب واسط به کارت مراجع بازگردانده می‌شود.
+              با تایید لغو، نوبت بلافاصله لغو شده و بازه زمانی دوباره آزاد می‌شود. برای نوبت‌های پرداخت‌شده، مبلغ قابل عودت از حساب واسط در صف بازگشت به کارت مراجع قرار می‌گیرد.
             </p>
 
             {modalError && (

@@ -10,6 +10,26 @@ from app.models.user import User
 
 # استفاده از HTTPBearer برای دریافت مستقیم توکن در Swagger و هدر Authorization
 security_scheme = HTTPBearer()
+optional_security_scheme = HTTPBearer(auto_error=False)
+
+
+def get_optional_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(optional_security_scheme),
+    db: Session = Depends(get_db),
+) -> User | None:
+    if not credentials:
+        return None
+    try:
+        payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
+        email: str | None = payload.get("sub")
+        if not email:
+            return None
+    except JWTError:
+        return None
+    user = get_user_by_email(db, email=email)
+    if user is None or not user.is_active:
+        return None
+    return user
 
 
 def get_current_user(

@@ -117,38 +117,17 @@ def test_booking_auth_conflict_and_soft_cancel_history(client, two_users):
     assert stats["net_revenue"] == 760000
     assert stats["active_clients"] == 1
 
-    # ۶. درخواست لغو دو مرحله‌ای توسط میزبان (۰٪ جریمه / ۱۰۰٪ عودت) با قابلیت بازگشت تا قبل از تایید
-    req_cancel = client.delete(f"/api/v1/bookings/{b1_id}", headers=host_h)
-    assert req_cancel.status_code == 200
-    assert req_cancel.json()["status"] == "CANCEL_PENDING_CLIENT"
-    assert req_cancel.json()["penalty_amount"] == 0
-    assert req_cancel.json()["refund_amount"] == 800000
+    # ۶. لغو یک‌طرفه فوری توسط میزبان (۰٪ جریمه / ۱۰۰٪ عودت) -> CANCELLED، REFUND_PENDING و آزاد شدن اسلات
+    cancel_res = client.delete(f"/api/v1/bookings/{b1_id}", headers=host_h)
+    assert cancel_res.status_code == 200
+    assert cancel_res.json()["status"] == "CANCELLED"
+    assert cancel_res.json()["payment_status"] == "REFUND_PENDING"
+    assert cancel_res.json()["penalty_amount"] == 0
+    assert cancel_res.json()["refund_amount"] == 800000
 
-    # تا قبل از تایید طرف مقابل، بازه هنوز آزاد نشده و قابل رزرو نیست
-    still_locked = client.post("/api/v1/bookings", json=payload, headers=client_h)
-    assert still_locked.status_code == 409
-
-    # بازگشت از لغو (انصراف) -> برگشت به CONFIRMED
-    withdraw = client.post(f"/api/v1/bookings/{b1_id}/cancel/withdraw", headers=host_h)
-    assert withdraw.status_code == 200
-    assert withdraw.json()["status"] == "CONFIRMED"
-
-    # ثبت مجدد درخواست لغو و تایید نهایی توسط طرف مقابل (مراجع)
-    req_cancel_again = client.delete(f"/api/v1/bookings/{b1_id}", headers=host_h)
-    assert req_cancel_again.status_code == 200
-    assert req_cancel_again.json()["status"] == "CANCEL_PENDING_CLIENT"
-
-    # خود درخواست‌دهنده (میزبان) نمی‌تواند درخواست خودش را تایید نهایی کند -> 403
-    self_approve = client.post(f"/api/v1/bookings/{b1_id}/cancel/approve", headers=host_h)
-    assert self_approve.status_code == 403
-
-    # تایید نهایی توسط طرف مقابل (مراجع) -> CANCELLED، وضعیت مالی REFUND_PENDING و آزاد شدن اسلات
-    approve = client.post(f"/api/v1/bookings/{b1_id}/cancel/approve", headers=client_h)
-    assert approve.status_code == 200
-    assert approve.json()["status"] == "CANCELLED"
-    assert approve.json()["payment_status"] == "REFUND_PENDING"
-    assert approve.json()["penalty_amount"] == 0
-    assert approve.json()["refund_amount"] == 800000
+    # حذف دستی اسلاتی که سابقه رزرو لغوشده دارد باید رد شود (حفظ تاریخچه) -> 400
+    del_slot_with_hist = client.delete(f"/api/v1/users/{slug}/slots/{slot['id']}", headers=host_h)
+    assert del_slot_with_hist.status_code == 400
 
     # لغو مجدد همان رزرو -> 400
     double_cancel = client.delete(f"/api/v1/bookings/{b1_id}", headers=host_h)
@@ -165,7 +144,7 @@ def test_booking_auth_conflict_and_soft_cancel_history(client, two_users):
     assert statuses.get(b1_id) == "CANCELLED"
     assert statuses.get(b2_id) == "CONFIRMED"
 
-    # رزرو تاییدشده قابل حذف از تاریخچه نیست، اما رزرو لغوشده پاک می‌شود
+    # رزرو تاییدشده آینده قابل حذف از تاریخچه نیست، اما رزرو لغوشده فقط از نمای همان کاربر پنهان می‌شود
     del_confirmed = client.delete(f"/api/v1/bookings/{b2_id}/history", headers=client_h)
     assert del_confirmed.status_code == 400
 
@@ -174,6 +153,9 @@ def test_booking_auth_conflict_and_soft_cancel_history(client, two_users):
 
     mine_after = client.get("/api/v1/bookings/mine", headers=client_h).json()
     assert all(item["id"] != b1_id for item in mine_after)
+    # تاریخچه میزبان همچنان دست‌نخورده باقی می‌ماند
+    host_after = client.get("/api/v1/bookings/host", headers=host_h).json()
+    assert any(item["id"] == b1_id for item in host_after)
 
     # بررسی اعلان‌های ثبت‌شده برای میزبان و مراجع
     host_notifs = client.get("/api/v1/notifications", headers=host_h)
@@ -316,6 +298,26 @@ def test_unauthorized_third_party_and_pay_cancel(client, two_users, stranger_use
     assert paid_rebook.json()["payment_status"] == "PAID_HELD"
     assert paid_rebook.json()["tracking_code"] == "778899"
 
+    # ثبت نظر پیش از فرا رسیدن زمان جلسه باید با 400 رد شود
+    early_rev = client.post(
+        f"/api/v1/bookings/{rebook_id}/review",
+        json={"rating": 5, "comment": "زودهنگام"},
+        headers=client_h,
+    )
+    assert early_rev.status_code == 400
+
+    # انتقال زمان جلسه به گذشته برای ثبت امتیاز پس از برگزاری
+    from app.db.session import SessionLocal
+    from app.models.time_slot import TimeSlot
+
+    with SessionLocal() as db:
+        db_slot = db.get(TimeSlot, slot["id"])
+        assert db_slot is not None
+        now_utc = datetime.now(timezone.utc)
+        db_slot.start_time = now_utc - timedelta(hours=2)
+        db_slot.end_time = now_utc - timedelta(hours=1)
+        db.commit()
+
     # ثبت امتیاز و نظر برای رزرو و بررسی جلوگیری از ثبت نظر تکراری یا توسط شخص ثالث
     assert (
         client.post(
@@ -428,32 +430,59 @@ def test_escrow_duplicate_tracking_and_client_tiered_penalties(client, two_users
     )
     assert pay2.status_code == 200
 
-    # لغو توسط مراجع بیش از ۲۴ ساعت قبل -> ۱۰٪ جریمه (۱۰۰٬۰۰۰) و ۹۰٪ عودت (۹۰۰٬۰۰۰)
-    req_far = client.delete(f"/api/v1/bookings/{b_far['id']}", headers=client_h)
-    assert req_far.status_code == 200
-    assert req_far.json()["penalty_amount"] == 100_000
-    assert req_far.json()["refund_amount"] == 900_000
+    # لغو یک‌طرفه توسط مراجع بیش از ۲۴ ساعت قبل -> CANCELLED، REFUND_PENDING، ۱۰٪ جریمه (۱۰۰٬۰۰۰) و ۹۰٪ عودت (۹۰۰٬۰۰۰)
+    cancel_far = client.delete(f"/api/v1/bookings/{b_far['id']}", headers=client_h)
+    assert cancel_far.status_code == 200
+    assert cancel_far.json()["status"] == "CANCELLED"
+    assert cancel_far.json()["payment_status"] == "REFUND_PENDING"
+    assert cancel_far.json()["penalty_amount"] == 100_000
+    assert cancel_far.json()["refund_amount"] == 900_000
 
-    approve_far = client.post(f"/api/v1/bookings/{b_far['id']}/cancel/approve", headers=host_h)
-    assert approve_far.status_code == 200
-    assert approve_far.json()["payment_status"] == "REFUND_PENDING"
-    assert approve_far.json()["penalty_amount"] == 100_000
-    assert approve_far.json()["refund_amount"] == 900_000
+    # لغو یک‌طرفه توسط مراجع کمتر از ۲۴ ساعت قبل -> ۵۰٪ جریمه (۵۰۰٬۰۰۰) و ۵۰٪ عودت (۵۰۰٬۰۰۰)
+    cancel_near = client.delete(f"/api/v1/bookings/{b_near['id']}", headers=client_h)
+    assert cancel_near.status_code == 200
+    assert cancel_near.json()["status"] == "CANCELLED"
+    assert cancel_near.json()["payment_status"] == "REFUND_PENDING"
+    assert cancel_near.json()["penalty_amount"] == 500_000
+    assert cancel_near.json()["refund_amount"] == 500_000
 
-    # لغو توسط مراجع کمتر از ۲۴ ساعت قبل -> ۵۰٪ جریمه (۵۰۰٬۰۰۰) و ۵۰٪ عودت (۵۰۰٬۰۰۰)
-    req_near = client.delete(f"/api/v1/bookings/{b_near['id']}", headers=client_h)
-    assert req_near.status_code == 200
-    assert req_near.json()["penalty_amount"] == 500_000
-    assert req_near.json()["refund_amount"] == 500_000
-
-    # انصراف از لغو و منقضی شدن زمان نوبت -> لغو باید رد شود (400) ولی حذف از تاریخچه مجاز باشد (200)
-    assert client.post(f"/api/v1/bookings/{b_near['id']}/cancel/withdraw", headers=client_h).status_code == 200
+    # نوبت پرداخت‌شده‌ای که زمانش گذشته: لغو رد می‌شود (400)، حذف از تاریخچه مراجع مجاز است (200) و درآمد میزبان حفظ می‌شود
+    slot_past = client.post(
+        f"/api/v1/users/{slug}/slots",
+        json={
+            "service_id": srv["id"],
+            "start_time": (now + timedelta(hours=72)).isoformat(),
+            "end_time": (now + timedelta(hours=73)).isoformat(),
+        },
+        headers=host_h,
+    ).json()
+    b_past = client.post(
+        "/api/v1/bookings",
+        json={
+            "slot_id": slot_past["id"],
+            "service_id": srv["id"],
+            "client_name": "مراجع تست",
+            "client_email": two_users["client"]["email"],
+            "client_phone": "09120001122",
+        },
+        headers=client_h,
+    ).json()
+    assert (
+        client.post(
+            f"/api/v1/bookings/{b_past['id']}/pay",
+            json={"tracking_code": "TRK-998877", "payment_method": "CARD_TO_CARD"},
+            headers=client_h,
+        ).status_code
+        == 200
+    )
     with SessionLocal() as db:
-        db_slot = db.get(TimeSlot, slot_near["id"])
+        db_slot = db.get(TimeSlot, slot_past["id"])
         assert db_slot is not None
         db_slot.start_time = now - timedelta(hours=2)
         db_slot.end_time = now - timedelta(hours=1)
         db.commit()
 
-    assert client.delete(f"/api/v1/bookings/{b_near['id']}", headers=client_h).status_code == 400
-    assert client.delete(f"/api/v1/bookings/{b_near['id']}/history", headers=client_h).status_code == 200
+    assert client.delete(f"/api/v1/bookings/{b_past['id']}", headers=client_h).status_code == 400
+    assert client.delete(f"/api/v1/bookings/{b_past['id']}/history", headers=client_h).status_code == 200
+    host_stats = client.get("/api/v1/bookings/host/stats", headers=host_h).json()
+    assert host_stats["total_revenue"] == 1_000_000

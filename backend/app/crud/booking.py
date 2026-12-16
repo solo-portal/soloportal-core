@@ -61,7 +61,7 @@ def create_booking(
 
 
 def get_user_bookings(db: Session, client_id: int) -> list[Booking]:
-    """رزروهایی که کاربر به عنوان مراجع (مشتری) ثبت کرده است."""
+    """رزروهایی که کاربر به عنوان مراجع (مشتری) ثبت کرده و از تاریخچه خود پنهان نکرده است."""
     stmt = (
         select(Booking)
         .options(
@@ -70,13 +70,18 @@ def get_user_bookings(db: Session, client_id: int) -> list[Booking]:
             joinedload(Booking.client),
             joinedload(Booking.review),
         )
-        .where(Booking.client_id == client_id)
+        .where(
+            Booking.client_id == client_id,
+            Booking.hidden_by_client.is_(False),
+        )
         .order_by(Booking.created_at.desc())
     )
     return list(db.scalars(stmt).all())
 
 
-def get_host_bookings(db: Session, host_user_id: int) -> list[Booking]:
+def get_host_bookings(
+    db: Session, host_user_id: int, include_hidden: bool = False
+) -> list[Booking]:
     """رزروهایی که مشتریان برای بازه‌های زمانی این فریلنسر ثبت کرده‌اند."""
     stmt = (
         select(Booking)
@@ -88,8 +93,10 @@ def get_host_bookings(db: Session, host_user_id: int) -> list[Booking]:
             joinedload(Booking.review),
         )
         .where(TimeSlot.user_id == host_user_id)
-        .order_by(TimeSlot.start_time.asc())
     )
+    if not include_hidden:
+        stmt = stmt.where(Booking.hidden_by_host.is_(False))
+    stmt = stmt.order_by(TimeSlot.start_time.asc())
     return list(db.scalars(stmt).all())
 
 

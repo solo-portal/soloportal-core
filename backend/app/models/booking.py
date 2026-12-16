@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, func, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -46,6 +46,12 @@ class Booking(Base):
     )
     refund_amount: Mapped[int] = mapped_column(
         Integer, default=0, server_default="0", nullable=False
+    )
+    hidden_by_host: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    hidden_by_client: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
     )
     status: Mapped[str] = mapped_column(String(50), default="CONFIRMED", nullable=False)
 

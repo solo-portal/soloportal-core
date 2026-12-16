@@ -18,8 +18,11 @@ def get_user_by_slug(db: Session, slug: str) -> User | None:
 
 
 def search_users(db: Session, query: str | None = None, limit: int = 50) -> list[User]:
-    """جستجوی فریلنسرها و کاربران فعال بر اساس نام، اسلاگ، عنوان تخصصی یا عنوان خدمات فعال."""
-    stmt = select(User).where(User.is_active == True)
+    """جستجوی متخصصان فعال (دارای حداقل یک خدمت فعال) بر اساس نام، اسلاگ، عنوان، استان، شهر یا خدمت."""
+    stmt = select(User).where(
+        User.is_active == True,
+        User.services.any(Service.is_active == True),
+    )
     if query and query.strip():
         pattern = f"%{query.strip()}%"
         stmt = stmt.where(
@@ -27,6 +30,8 @@ def search_users(db: Session, query: str | None = None, limit: int = 50) -> list
                 User.full_name.ilike(pattern),
                 User.slug.ilike(pattern),
                 User.headline.ilike(pattern),
+                User.province.ilike(pattern),
+                User.city.ilike(pattern),
                 User.services.any(
                     and_(Service.is_active == True, Service.title.ilike(pattern))
                 ),

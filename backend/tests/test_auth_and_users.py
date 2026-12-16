@@ -77,31 +77,29 @@ def test_update_profile_and_duplicate_slug_guard(client, two_users):
 
 
 def test_search_users_directory(client, two_users):
-    # لیست کلی کاربران فعال
-    all_res = client.get("/api/v1/users")
-    assert all_res.status_code == 200
-    assert any(u["slug"] == two_users["host"]["slug"] for u in all_res.json())
+    host_slug = two_users["host"]["slug"]
 
-    # جستجو بر اساس اسلاگ یا عنوان تخصصی و وجود فیلدهای وضعیت
-    q_res = client.get(f"/api/v1/users?q={two_users['host']['slug']}")
-    assert q_res.status_code == 200
-    assert len(q_res.json()) >= 1
-    host_item = q_res.json()[0]
-    assert host_item["slug"] == two_users["host"]["slug"]
-    assert "email" not in host_item
-    assert "phone_number" not in host_item
-    assert "birth_date" not in host_item
-    assert host_item["active_services_count"] == 0
+    # کاربران بدون خدمت فعال (مثل مراجعان عادی) نباید در دایرکتوری متخصصان نمایش داده شوند
+    all_before = client.get("/api/v1/users")
+    assert all_before.status_code == 200
+    assert all(u["slug"] != host_slug for u in all_before.json())
 
-    pub = client.get(f"/api/v1/users/{two_users['host']['slug']}")
+    # پروفایل عمومی مستقیم با اسلاگ همچنان بدون افشای ایمیل/موبایل قابل مشاهده است
+    pub = client.get(f"/api/v1/users/{host_slug}")
     assert pub.status_code == 200
     assert "email" not in pub.json()
     assert "phone_number" not in pub.json()
-    assert host_item["available_slots_count"] == 0
-    assert host_item["next_available_slot"] is None
+    assert "birth_date" not in pub.json()
 
-    # ساخت خدمت و اسلات و بررسی به‌روز شدن شمارنده‌های دایرکتوری
-    host_slug = two_users["host"]["slug"]
+    # ثبت استان/شهر، خدمت فعال و اسلات برای متخصص
+    assert (
+        client.put(
+            "/api/v1/users/me",
+            json={"province": "تهران", "city": "تهران"},
+            headers=two_users["host_headers"],
+        ).status_code
+        == 200
+    )
     svc = client.post(
         f"/api/v1/users/{host_slug}/services",
         json={"title": "مشاوره معماری ابر", "duration_minutes": 30, "price": 100000},
@@ -119,16 +117,34 @@ def test_search_users_directory(client, two_users):
     )
     assert slot.status_code == 201
 
-    # جستجو بر اساس عنوان خدمت فعال نیز باید متخصص را برگرداند
+    # پس از ثبت خدمت فعال، متخصص در دایرکتوری و جستجوی عنوان خدمت و شهر ظاهر می‌شود
     q_service = client.get("/api/v1/users?q=معماری ابر")
     assert q_service.status_code == 200
     assert any(item["slug"] == host_slug for item in q_service.json())
 
-    q_after = client.get(f"/api/v1/users?q={two_users['host']['slug']}")
+    q_city = client.get("/api/v1/users?q=تهران")
+    assert q_city.status_code == 200
+    assert any(item["slug"] == host_slug for item in q_city.json())
+
+    q_after = client.get(f"/api/v1/users?q={host_slug}")
     assert q_after.status_code == 200
-    assert q_after.json()[0]["active_services_count"] == 1
-    assert q_after.json()[0]["available_slots_count"] == 1
-    assert q_after.json()[0]["next_available_slot"] is not None
+    host_item = q_after.json()[0]
+    assert host_item["slug"] == host_slug
+    assert "email" not in host_item
+    assert "phone_number" not in host_item
+    assert host_item["active_services_count"] == 1
+    assert host_item["available_slots_count"] == 1
+    assert host_item["next_available_slot"] is not None
+
+    # مشاهده همه اسلات‌ها (only_available=false) فقط برای مالک پورتال مجاز است
+    assert client.get(f"/api/v1/users/{host_slug}/slots?only_available=false").status_code == 403
+    assert (
+        client.get(
+            f"/api/v1/users/{host_slug}/slots?only_available=false",
+            headers=two_users["host_headers"],
+        ).status_code
+        == 200
+    )
 
 
 def test_change_password_and_avatar_url(client, two_users):

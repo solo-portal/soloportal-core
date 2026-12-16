@@ -160,7 +160,7 @@ def get_host_dashboard_stats(
     current_user: User = Depends(get_current_user),
 ):
     """آمار تجمیعی داشبورد فریلنسر (مجموع رزروها، جلسات پیش‌رو، درآمد کل و مراجعان یکتا)."""
-    bookings = get_host_bookings(db, host_user_id=current_user.id)
+    bookings = get_host_bookings(db, host_user_id=current_user.id, include_hidden=True)
     now = datetime.now(timezone.utc)
     active_statuses = ("CONFIRMED", "CANCEL_PENDING_HOST", "CANCEL_PENDING_CLIENT")
     confirmed = [b for b in bookings if b.status in active_statuses]
@@ -228,7 +228,9 @@ def delete_booking(
     penalty_amount, refund_amount = _calculate_cancellation_financials(booking, requested_by)
     booking.penalty_amount = penalty_amount
     booking.refund_amount = refund_amount
-    pending = request_cancel_booking(db, booking, requested_by=requested_by)
+    if (booking.payment_status or "").upper() in ("PAID", "PAID_HELD") and booking.amount_paid > 0:
+        booking.payment_status = "REFUND_PENDING"
+    cancelled = cancel_booking(db, booking)
 
     target_user_id = (
         booking.slot.user_id if (requested_by == "client" and booking.slot) else booking.client_id
@@ -237,9 +239,9 @@ def delete_booking(
         create_notification(
             db,
             user_id=target_user_id,
-            title="درخواست لغو نوبت",
-            message=f"درخواست لغو برای نوبت SP-{booking.id} ثبت شده و منتظر تایید شماست.",
-            notif_type="cancel_requested",
+            title="نوبت لغو شد",
+            message=f"نوبت SP-{booking.id} توسط {'مراجع' if requested_by == 'client' else 'متخصص'} لغو شد و بازه زمانی آزاد گردید.",
+            notif_type="cancel_approved",
             booking_id=booking.id,
         )
     target_email = (
@@ -251,16 +253,17 @@ def delete_booking(
         background_tasks.add_task(
             send_email_safe,
             target_email,
-            f"درخواست لغو نوبت (SP-{booking.id})",
-            f"درخواست لغو برای نوبت SP-{booking.id} ثبت شد. لطفاً در داشبورد تایید یا رد کنید.",
+            f"لغو نوبت (SP-{booking.id})",
+            f"نوبت SP-{booking.id} توسط {'مراجع' if requested_by == 'client' else 'متخصص'} لغو شد و بازه زمانی آزاد گردید.",
         )
 
     return {
-        "message": "Cancellation requested and waiting for the other party's approval.",
-        "booking_id": pending.id,
-        "status": pending.status,
-        "penalty_amount": pending.penalty_amount,
-        "refund_amount": pending.refund_amount,
+        "message": "Booking cancelled and time slot released.",
+        "booking_id": cancelled.id,
+        "status": cancelled.status,
+        "payment_status": cancelled.payment_status,
+        "penalty_amount": cancelled.penalty_amount,
+        "refund_amount": cancelled.refund_amount,
     }
 
 
@@ -298,6 +301,12 @@ def approve_booking_cancellation(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No pending cancellation request found for this booking.",
+        )
+
+    if booking.slot and ensure_utc(booking.slot.start_time) <= datetime.now(timezone.utc):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="زمان این نوبت گذشته است و دیگر امکان تایید لغو آن وجود ندارد.",
         )
 
     prev_status = booking.status
@@ -430,8 +439,13 @@ def remove_cancelled_booking_from_history(
             detail="فقط رزروهای لغوشده یا تاریخ‌گذشته قابل حذف از تاریخچه هستند.",
         )
 
-    delete_cancelled_booking(db, booking)
-    return {"message": "Cancelled booking deleted from history.", "booking_id": booking_id}
+    if is_host:
+        booking.hidden_by_host = True
+    if is_client:
+        booking.hidden_by_client = True
+    db.add(booking)
+    db.commit()
+    return {"message": "Booking removed from your history.", "booking_id": booking_id}
 
 
 @router.patch("/{booking_id}/meeting-link", response_model=BookingRead)
@@ -616,7 +630,7 @@ def submit_booking_review(
             detail="Only the booking client can submit a review.",
         )
 
-    if booking.status == "CANCELLED":
+    if booking.status != "CONFIRMED":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot review a cancelled booking.",
@@ -626,6 +640,12 @@ def submit_booking_review(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="پس از تکمیل پرداخت می‌توانید امتیاز و نظر ثبت کنید.",
+        )
+
+    if booking.slot and ensure_utc(booking.slot.start_time) > datetime.now(timezone.utc):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="ثبت امتیاز و نظر پس از شروع یا پایان زمان جلسه امکان‌پذیر است.",
         )
 
     if booking.review is not None:

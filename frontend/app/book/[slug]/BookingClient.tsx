@@ -1088,9 +1088,14 @@ export default function DynamicBookingPage() {
             {confirmedBookingId === null && step === 2 && (
               <div className="space-y-6 text-right">
                 <div className="space-y-3">
-                  <p className={isDark ? "text-xs sm:text-sm font-semibold text-[#E2F4F0]" : "text-xs sm:text-sm font-semibold text-[#04222B]"}>
-                    بازه‌های زمانی آزاد برای «{selectedService?.title}»:
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className={isDark ? "text-xs sm:text-sm font-semibold text-[#E2F4F0]" : "text-xs sm:text-sm font-semibold text-[#04222B]"}>
+                      بازه‌های زمانی آزاد برای «{selectedService?.title}»:
+                    </p>
+                    <span className={isDark ? "text-[11px] text-[#98D8D0]/80" : "text-[11px] text-[#0A3D4A]/75"}>
+                      🕒 همه ساعت‌ها به وقت تهران (IRST) است
+                    </span>
+                  </div>
 
                   {isLoadingSlots ? (
                     <p className="text-xs opacity-75 py-6 text-center">

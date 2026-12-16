@@ -208,8 +208,11 @@ def test_expired_slot_rejected_from_public_list_and_booking(client, two_users):
     assert directory.status_code == 200
     assert directory.json()[0]["available_slots_count"] == 0
 
-    # در لیست مدیریت میزبان (only_available=false) دیده می‌شود
-    host_slots = client.get(f"/api/v1/users/{slug}/slots?service_id={srv_id}&only_available=false")
+    # در لیست مدیریت میزبان (only_available=false) فقط با توکن میزبان دیده می‌شود
+    host_slots = client.get(
+        f"/api/v1/users/{slug}/slots?service_id={srv_id}&only_available=false",
+        headers=host_h,
+    )
     assert host_slots.status_code == 200
     assert any(s["id"] == expired_slot_id for s in host_slots.json())
 
@@ -238,7 +241,8 @@ def test_expired_slot_rejected_from_public_list_and_booking(client, two_users):
     assert expired_slot_id in cleanup.json()["deleted_ids"]
 
     host_slots_after = client.get(
-        f"/api/v1/users/{slug}/slots?service_id={srv_id}&only_available=false"
+        f"/api/v1/users/{slug}/slots?service_id={srv_id}&only_available=false",
+        headers=host_h,
     )
     assert host_slots_after.status_code == 200
     assert all(s["id"] != expired_slot_id for s in host_slots_after.json())

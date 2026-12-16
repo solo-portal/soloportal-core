@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
-from app.core.deps import get_current_user
+from app.core.deps import get_current_user, get_optional_current_user
 from app.crud.service import (
     create_user_service,
     delete_service,
@@ -269,12 +269,18 @@ def list_user_available_slots(
     service_id: int | None = None,
     only_available: bool = True,
     db: Session = Depends(get_db),
+    current_user: User | None = Depends(get_optional_current_user),
 ):
     user = get_user_by_slug(db, slug=slug.lower().strip())
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found.",
+        )
+    if not only_available and (current_user is None or current_user.id != user.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not enough permissions to view all time slots.",
         )
     return get_available_slots_by_user_id(
         db, user_id=user.id, service_id=service_id, only_available=only_available
@@ -402,6 +408,14 @@ def delete_user_slot(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot delete a time slot that is already booked.",
+        )
+    has_booking_history = db.scalar(
+        select(Booking.id).where(Booking.slot_id == slot.id).limit(1)
+    )
+    if has_booking_history is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="امکان حذف بازه‌ای که دارای سابقه رزرو است وجود ندارد (برای حفظ تاریخچه رزروها).",
         )
     delete_time_slot(db, slot=slot)
     return {"message": "Time slot deleted successfully."}
