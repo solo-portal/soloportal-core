@@ -168,19 +168,26 @@ def test_change_password_and_avatar_url(client, two_users):
     )
     assert bad_pw.status_code == 400
 
-    # تغییر موفق رمز عبور و ورود با رمز جدید
+    # تغییر موفق رمز عبور، ابطال توکن قبلی و ورود با رمز جدید
     ok_pw = client.post(
         "/api/v1/auth/change-password",
         json={"current_password": two_users["password"], "new_password": "NewPassword123!"},
         headers=host_h,
     )
     assert ok_pw.status_code == 200
+    client.cookies.clear()
+
+    # توکن قدیمی باید بلافاصله پس از تغییر رمز باطل شده باشد -> 401
+    old_tok_check = client.get("/api/v1/auth/me", headers=host_h)
+    assert old_tok_check.status_code == 401
 
     login_new = client.post(
         "/api/v1/auth/login",
         json={"email": host_email, "password": "NewPassword123!"},
     )
     assert login_new.status_code == 200
+    host_h = {"Authorization": f"Bearer {login_new.json()['access_token']}"}
+    client.cookies.clear()
 
     # اسلاگ نامعتبر (دارای فاصله یا حروف غیرمجاز) باید رد شود -> 422
     bad_slug = client.put(

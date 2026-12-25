@@ -1,9 +1,61 @@
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8001";
-const BASE_URL = `${API_URL}/api/v1`;
+const SERVER_API_URL = (
+  process.env.BACKEND_INTERNAL_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  "http://127.0.0.1:8001"
+).replace(/\/$/, "");
+
+// در مرورگر از مسیر هم‌دامنه (Same-Origin Next.js Proxy) استفاده می‌شود تا کوکی‌های HttpOnly بدون مشکل CORS/SameSite عمل کنند
+export const getApiOrigin = () => (typeof window !== "undefined" ? "" : SERVER_API_URL);
+export const getApiV1Base = () => `${getApiOrigin()}/api/v1`;
+
+export interface CachedUserInfo {
+  id?: number;
+  fullName: string;
+  email?: string;
+  slug: string;
+  headline?: string;
+  bio?: string;
+  phoneNumber?: string;
+  role?: string;
+  isEmailVerified?: boolean;
+}
+
+const USER_CACHE_KEY = "soloportal_demo_user";
+const LEGACY_TOKEN_KEY = "soloportal_token";
+
+export function getCachedUser(): CachedUserInfo | null {
+  if (typeof window === "undefined") return null;
+  const raw = localStorage.getItem(USER_CACHE_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && (parsed.slug || parsed.fullName || parsed.email)) {
+      return parsed as CachedUserInfo;
+    }
+  } catch {
+    // نادیده گرفتن
+  }
+  return null;
+}
+
+export function setCachedUser(user: CachedUserInfo): void {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(LEGACY_TOKEN_KEY);
+  localStorage.setItem(USER_CACHE_KEY, JSON.stringify(user));
+}
+
+export function clearCachedUser(): void {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(LEGACY_TOKEN_KEY);
+  localStorage.removeItem(USER_CACHE_KEY);
+  localStorage.removeItem("soloportal_bank_card_number");
+  localStorage.removeItem("soloportal_bank_card_holder");
+}
 
 export async function checkBackendHealth() {
-  const response = await fetch(`${API_URL}/api/health`, {
+  const response = await fetch(`${getApiOrigin()}/api/health`, {
     cache: "no-store",
+    credentials: "include",
   });
 
   if (!response.ok) {
@@ -53,6 +105,9 @@ const ERROR_TRANSLATIONS: Record<string, string> = {
   "Only the booking client can cancel unpaid checkout.": "فقط مراجع ثبت‌کننده می‌تواند پرداخت ناتمام را لغو کند.",
   "Only the booking client can submit a review.": "فقط مراجع ثبت‌کننده می‌تواند امتیاز و نظر ثبت کند.",
   "Host not found for this booking.": "اطلاعات متخصص برای این نوبت یافت نشد.",
+  "Could not validate credentials": "نشست کاربری شما منقضی شده است. لطفاً دوباره وارد شوید.",
+  "Refresh token missing.": "نشست کاربری شما منقضی شده است. لطفاً دوباره وارد شوید.",
+  "Invalid refresh token.": "نشست کاربری نامعتبر است. لطفاً دوباره وارد شوید.",
 };
 
 function localizeErrorMessage(raw: string): string {
@@ -100,33 +155,64 @@ export class ApiError extends Error {
   }
 }
 
+// قفل مشترک برای جلوگیری از ارسال هم‌زمان چند درخواست refresh
+let activeRefreshPromise: Promise<boolean> | null = null;
+
+async function tryRefreshSession(): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  if (!activeRefreshPromise) {
+    activeRefreshPromise = fetch(`${getApiV1Base()}/auth/refresh`, {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+    })
+      .then((res) => res.ok)
+      .catch(() => false)
+      .finally(() => {
+        activeRefreshPromise = null;
+      });
+  }
+  return activeRefreshPromise;
+}
+
 export async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {},
-  requireAuth: boolean = false
+  requireAuth: boolean = false,
+  _retriedAfterRefresh: boolean = false
 ): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(options.headers as Record<string, string>),
   };
 
-  if (requireAuth && typeof window !== "undefined") {
-    const token = localStorage.getItem("soloportal_token");
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    }
-  }
-
-  const response = await fetch(`${BASE_URL}${endpoint}`, {
+  const response = await fetch(`${getApiV1Base()}${endpoint}`, {
     cache: "no-store",
+    credentials: "include",
     ...options,
     headers,
   });
 
   if (!response.ok) {
+    // تازه‌سازی خودکار کوکی نشست در صورت انقضای Access Token (بدون نیاز به لاگین مجدد کاربر)
+    if (
+      response.status === 401 &&
+      requireAuth &&
+      !_retriedAfterRefresh &&
+      typeof window !== "undefined" &&
+      !endpoint.startsWith("/auth/refresh") &&
+      !endpoint.startsWith("/auth/login")
+    ) {
+      const refreshed = await tryRefreshSession();
+      if (refreshed) {
+        return apiRequest<T>(endpoint, options, requireAuth, true);
+      }
+      clearCachedUser();
+      throw new ApiError("نشست کاربری شما منقضی شده است. لطفاً دوباره وارد شوید.", 401);
+    }
+
     if (response.status === 401 && requireAuth && typeof window !== "undefined") {
-      localStorage.removeItem("soloportal_token");
-      localStorage.removeItem("soloportal_demo_user");
+      clearCachedUser();
       throw new ApiError("نشست کاربری شما منقضی شده است. لطفاً دوباره وارد شوید.", 401);
     }
 
@@ -156,4 +242,50 @@ export async function apiRequest<T>(
   }
 
   return response.json();
+}
+
+export async function logoutSession(): Promise<void> {
+  try {
+    await fetch(`${getApiV1Base()}/auth/logout`, {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+    });
+  } catch {
+    // در صورت قطعی موقت سرور، کش محلی همچنان پاک می‌شود
+  } finally {
+    clearCachedUser();
+  }
+}
+
+export async function syncSessionUser(): Promise<CachedUserInfo | null> {
+  try {
+    const me = await apiRequest<{
+      id: number;
+      full_name: string;
+      email: string;
+      slug: string;
+      headline?: string | null;
+      bio?: string | null;
+      phone_number?: string | null;
+      role?: string;
+      is_email_verified?: boolean;
+    }>("/auth/me", { method: "GET" }, true);
+    const info: CachedUserInfo = {
+      id: me.id,
+      fullName: me.full_name,
+      email: me.email,
+      slug: me.slug,
+      headline: me.headline || "",
+      bio: me.bio || "",
+      phoneNumber: me.phone_number || "",
+      role: me.role || "user",
+      isEmailVerified: Boolean(me.is_email_verified),
+    };
+    setCachedUser(info);
+    return info;
+  } catch {
+    clearCachedUser();
+    return null;
+  }
 }

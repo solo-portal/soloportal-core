@@ -1,10 +1,13 @@
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
-from app.core.deps import get_current_user, get_optional_current_user
+from app.core.deps import get_client_ip, get_current_user, get_optional_current_user
+from app.core.rate_limit import rate_limiter
+from app.services.audit import log_audit_event
+from app.services.otp import issue_otp
 from app.crud.service import (
     create_user_service,
     delete_service,
@@ -55,7 +58,10 @@ def list_or_search_users(
 
 
 @router.post("", response_model=UserRead, status_code=status.HTTP_201_CREATED)
-def register_user(user_in: UserCreate, db: Session = Depends(get_db)):
+def register_user(user_in: UserCreate, request: Request, db: Session = Depends(get_db)):
+    ip = get_client_ip(request)
+    rate_limiter.check(f"register:ip:{ip}", max_requests=20, window_seconds=300)
+
     if get_user_by_email(db, email=str(user_in.email).lower().strip()):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -69,13 +75,29 @@ def register_user(user_in: UserCreate, db: Session = Depends(get_db)):
         )
 
     try:
-        return create_user(db, user_in=user_in)
+        user = create_user(db, user_in=user_in)
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="User with this email or slug already exists.",
         ) from exc
+
+    # صدور کد تایید ایمیل (OTP) در پس‌زمینه ثبت‌نام بدون مسدود کردن پاسخ ثبت‌نام
+    try:
+        issue_otp(db, email=user.email, purpose="email_verify", enforce_cooldown=False)
+    except Exception:
+        pass
+    log_audit_event(
+        db,
+        actor_id=user.id,
+        action="user.registered",
+        entity_type="user",
+        entity_id=user.id,
+        details={"slug": user.slug, "role": user.role},
+        ip_address=ip,
+    )
+    return user
 
 
 @router.put("/me", response_model=UserRead)
@@ -140,14 +162,24 @@ def create_service_for_user(
 
 
 @router.get("/{slug}/services", response_model=list[ServiceRead])
-def list_user_services(slug: str, db: Session = Depends(get_db)):
+def list_user_services(
+    slug: str,
+    include_inactive: bool = False,
+    db: Session = Depends(get_db),
+    current_user: User | None = Depends(get_optional_current_user),
+):
     user = get_user_by_slug(db, slug=slug.lower().strip())
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found.",
         )
-    return get_services_by_user_id(db, user_id=user.id)
+    if include_inactive and (current_user is None or current_user.id != user.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not enough permissions to view inactive services.",
+        )
+    return get_services_by_user_id(db, user_id=user.id, only_active=not include_inactive)
 
 
 @router.post(
@@ -203,7 +235,8 @@ def create_slot_for_user(
             detail=f"Slot duration ({slot_duration} minutes) does not match service duration ({service.duration_minutes} minutes).",
         )
 
-    # 3. بررسی عدم تداخل زمانی با سایر بازه‌های فریلنسر
+    # 3. قفل سطری روی کاربر جهت جلوگیری از ثبت همزمان دو اسلات هم‌پوشان در کلیک‌های سریع
+    db.scalar(select(User).where(User.id == user.id).with_for_update())
     if has_overlapping_slot(db, user.id, slot_in.start_time, slot_in.end_time):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -328,11 +361,8 @@ def delete_user_service(
     if not service or service.user_id != user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Service not found.")
 
-    active_booking = db.scalar(
-        select(Booking.id).where(
-            Booking.service_id == service.id,
-            Booking.status != "CANCELLED",
-        ).limit(1)
+    any_booking_history = db.scalar(
+        select(Booking.id).where(Booking.service_id == service.id).limit(1)
     )
     booked_slot = db.scalar(
         select(TimeSlot.id).where(
@@ -340,10 +370,10 @@ def delete_user_service(
             TimeSlot.is_booked == True,
         ).limit(1)
     )
-    if active_booking is not None or booked_slot is not None:
+    if any_booking_history is not None or booked_slot is not None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="امکان حذف خدمتی که دارای رزرو فعال است وجود ندارد.",
+            detail="این خدمت دارای سابقه رزرو یا نوبت فعال است؛ برای حفظ تاریخچه مالی به‌جای حذف از دکمه «توقف موقت» استفاده کنید.",
         )
 
     delete_service(db, service=service)

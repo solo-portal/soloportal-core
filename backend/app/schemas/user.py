@@ -2,9 +2,12 @@ from datetime import datetime
 import re
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from app.core.security import validate_password_strength
+
 SLUG_PATTERN = re.compile(r"^[a-z0-9-]+$")
 PHONE_PATTERN = re.compile(r"^09\d{9}$")
 BANK_CARD_PATTERN = re.compile(r"^\d{16}$")
+SAFE_DATA_IMAGE_PATTERN = re.compile(r"^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$", re.IGNORECASE)
 _PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
 
@@ -53,13 +56,12 @@ def _validate_avatar_url(v: str | None) -> str | None:
         return None
     if len(cleaned) > 2_500_000:
         raise ValueError("حجم تصویر پروفایل بیش از حد مجاز است.")
-    if not (
-        cleaned.startswith("https://")
-        or cleaned.startswith("http://")
-        or cleaned.startswith("data:image/")
-    ):
-        raise ValueError("فرمت آدرس تصویر پروفایل معتبر نیست.")
-    return cleaned
+    if cleaned.startswith("https://") or cleaned.startswith("http://"):
+        return cleaned
+    # جلوگیری از Stored XSS از طریق SVG در data URI
+    if SAFE_DATA_IMAGE_PATTERN.match(cleaned):
+        return cleaned
+    raise ValueError("فرمت آدرس تصویر پروفایل معتبر نیست (فقط PNG/JPG/WebP/GIF یا لینک HTTPS مجاز است).")
 
 
 class UserBase(BaseModel):
@@ -90,7 +92,12 @@ class UserBase(BaseModel):
 
 
 class UserCreate(UserBase):
-    password: str = Field(..., min_length=6, max_length=128)
+    password: str = Field(..., min_length=8, max_length=128)
+
+    @field_validator("password")
+    @classmethod
+    def check_password_strength(cls, v: str) -> str:
+        return validate_password_strength(v)
 
     @field_validator("slug")
     @classmethod
@@ -152,7 +159,8 @@ class UserUpdate(BaseModel):
 
 
 class UserPublicRead(BaseModel):
-    """نمای عمومی متخصص بدون افشای اطلاعات خصوصی (ایمیل، موبایل و تاریخ تولد)."""
+    """نمای عمومی متخصص بدون افشای اطلاعات خصوصی (ایمیل، موبایل، تاریخ تولد و کارت بانکی)."""
+
     id: int
     full_name: str
     slug: str
@@ -163,6 +171,7 @@ class UserPublicRead(BaseModel):
     city: str | None = None
     education: str | None = None
     experience_years: int | None = None
+    is_email_verified: bool = False
     is_active: bool
     created_at: datetime
     updated_at: datetime
@@ -172,6 +181,8 @@ class UserPublicRead(BaseModel):
 
 class UserRead(UserBase):
     id: int
+    role: str = "user"
+    is_email_verified: bool = False
     is_active: bool
     created_at: datetime
     updated_at: datetime
@@ -183,3 +194,5 @@ class UserDirectoryRead(UserPublicRead):
     available_slots_count: int = 0
     active_services_count: int = 0
     next_available_slot: datetime | None = None
+    average_rating: float = 0.0
+    total_reviews: int = 0

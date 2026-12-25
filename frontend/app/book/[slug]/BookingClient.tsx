@@ -2,7 +2,7 @@
 
 import { useState, useLayoutEffect, useEffect, useCallback, useMemo, useRef } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { apiRequest, ApiError } from "@/lib/api";
+import { apiRequest, ApiError, getApiV1Base, getCachedUser, setCachedUser } from "@/lib/api";
 
 const toEnglishDigits = (val: string) =>
   val
@@ -27,6 +27,7 @@ interface FreelancerProfile {
   city?: string | null;
   education?: string | null;
   experience_years?: number | null;
+  is_email_verified?: boolean;
 }
 
 interface ReviewItem {
@@ -65,6 +66,8 @@ interface BookingResponse {
   status: string;
   meeting_link?: string | null;
   payment_status?: string;
+  expires_at?: string | null;
+  price_snapshot?: number;
 }
 
 export default function DynamicBookingPage() {
@@ -110,10 +113,26 @@ export default function DynamicBookingPage() {
   const [confirmedPaymentStatus, setConfirmedPaymentStatus] = useState<string>("");
   const [confirmedTrackingCode, setConfirmedTrackingCode] = useState<string>("");
   const [pendingPaymentBookingId, setPendingPaymentBookingId] = useState<number | null>(null);
+  const [pendingPaymentExpiresAt, setPendingPaymentExpiresAt] = useState<string | null>(null);
+  const [paymentCountdownSeconds, setPaymentCountdownSeconds] = useState<number | null>(null);
   const [transferTrackingCode, setTransferTrackingCode] = useState<string>("");
   const [isCardCopied, setIsCardCopied] = useState<boolean>(false);
   const [isProcessingPayment, setIsProcessingPayment] = useState<boolean>(false);
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!pendingPaymentBookingId || !pendingPaymentExpiresAt) {
+      setPaymentCountdownSeconds(null);
+      return;
+    }
+    const updateRemaining = () => {
+      const diff = Math.max(0, Math.floor((new Date(pendingPaymentExpiresAt).getTime() - Date.now()) / 1000));
+      setPaymentCountdownSeconds(diff);
+    };
+    updateRemaining();
+    const timer = setInterval(updateRemaining, 1000);
+    return () => clearInterval(timer);
+  }, [pendingPaymentBookingId, pendingPaymentExpiresAt]);
 
   const formatPersianNumber = (num: number) => num.toLocaleString("fa-IR");
   const formatPrice = (price: number) =>
@@ -228,55 +247,51 @@ export default function DynamicBookingPage() {
       setFormError("");
     }
 
-    // اگر کاربر لاگین کرده باشد، نام و ایمیلش به‌صورت خودکار پر می‌شود
-    const token = localStorage.getItem("soloportal_token");
-    if (token) {
+    // اگر کاربر لاگین کرده باشد (کوکی امن HttpOnly)، نام و ایمیلش به‌صورت خودکار پر می‌شود
+    const cachedUser = getCachedUser();
+    if (cachedUser) {
       setShowAuthModal(false);
       setIsLoggedIn(true);
-      const savedUser = localStorage.getItem("soloportal_demo_user");
-      if (savedUser) {
-        try {
-          const parsed = JSON.parse(savedUser);
-          setLoggedInUser(parsed);
-          if (parsed.fullName) setClientName((prev) => prev || parsed.fullName);
-          if (parsed.email) setClientEmail((prev) => prev || parsed.email);
-          if (parsed.phoneNumber) setClientPhone((prev) => prev || parsed.phoneNumber);
-        } catch {
-          // نادیده گرفتن
-        }
-      }
-
-      apiRequest<{
-        id?: number;
-        slug?: string;
-        full_name?: string;
-        email?: string;
-        phone_number?: string | null;
-      }>("/auth/me", { method: "GET" }, true)
-        .then((me) => {
-          setLoggedInUser({
-            id: me.id,
-            slug: me.slug,
-            fullName: me.full_name,
-            email: me.email,
-          });
-          if (me.full_name) setClientName((prev) => prev || me.full_name || "");
-          if (me.email) setClientEmail((prev) => prev || me.email || "");
-          if (me.phone_number) setClientPhone((prev) => prev || me.phone_number || "");
-        })
-        .catch((err) => {
-          if (err instanceof ApiError && err.status === 401) {
-            setIsLoggedIn(false);
-            setLoggedInUser(null);
-          }
-        });
-    } else {
-      setIsLoggedIn(false);
-      setLoggedInUser(null);
+      setLoggedInUser(cachedUser);
+      if (cachedUser.fullName) setClientName((prev) => prev || cachedUser.fullName);
+      if (cachedUser.email) setClientEmail((prev) => prev || cachedUser.email || "");
+      if (cachedUser.phoneNumber) setClientPhone((prev) => prev || cachedUser.phoneNumber || "");
     }
 
+    apiRequest<{
+      id?: number;
+      slug?: string;
+      full_name?: string;
+      email?: string;
+      phone_number?: string | null;
+      role?: string;
+      is_email_verified?: boolean;
+    }>("/auth/me", { method: "GET" }, true)
+      .then((me) => {
+        setShowAuthModal(false);
+        setIsLoggedIn(true);
+        const info = {
+          id: me.id,
+          slug: me.slug || "",
+          fullName: me.full_name || "",
+          email: me.email || "",
+          phoneNumber: me.phone_number || "",
+          role: me.role || "user",
+          isEmailVerified: Boolean(me.is_email_verified),
+        };
+        setLoggedInUser(info);
+        setCachedUser(info);
+        if (me.full_name) setClientName((prev) => prev || me.full_name || "");
+        if (me.email) setClientEmail((prev) => prev || me.email || "");
+        if (me.phone_number) setClientPhone((prev) => prev || me.phone_number || "");
+      })
+      .catch(() => {
+        setIsLoggedIn(false);
+        setLoggedInUser(null);
+      });
+
     // بازیابی وضعیت رزرو در حال انجام پس از بازگشت از صفحه ورود/ثبت‌نام (بدون حذف هم‌زمان در StrictMode)
-    if (slug && token) {
+    if (slug && cachedUser) {
       const draftKey = `soloportal_pending_booking_${slug}`;
       const draftRaw = sessionStorage.getItem(draftKey);
       if (draftRaw) {
@@ -423,9 +438,8 @@ export default function DynamicBookingPage() {
       return;
     }
 
-    // بررسی وضعیت لاگین کاربر در localStorage
-    const token = localStorage.getItem("soloportal_token");
-    if (!token) {
+    // بررسی وضعیت لاگین کاربر از طریق نشست HttpOnly Cookie
+    if (!isLoggedIn) {
       setShowAuthModal(true);
       return;
     }
@@ -455,6 +469,7 @@ export default function DynamicBookingPage() {
         // اسلات تا زمان ثبت کد پیگیری کارت‌به‌کارت در فرم پس‌زمینه باقی می‌ماند
         setTransferTrackingCode("");
         setPendingPaymentBookingId(created.id);
+        setPendingPaymentExpiresAt(created.expires_at || null);
       } else {
         setSlots((prev) => prev.filter((s) => s.id !== selectedSlot.id));
         setConfirmedPaymentStatus(created.payment_status || "FREE");
@@ -511,9 +526,11 @@ export default function DynamicBookingPage() {
       setSlots((prev) => prev.filter((s) => s.id !== (confirmedSlotSnapshot?.id ?? selectedSlotId)));
       setConfirmedBookingId(pendingPaymentBookingId);
       setPendingPaymentBookingId(null);
+      setPendingPaymentExpiresAt(null);
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 401) {
         setPendingPaymentBookingId(null);
+        setPendingPaymentExpiresAt(null);
         setIsLoggedIn(false);
         setLoggedInUser(null);
         setShowAuthModal(true);
@@ -534,6 +551,7 @@ export default function DynamicBookingPage() {
       await apiRequest(`/bookings/${pendingPaymentBookingId}/pay/cancel`, { method: "POST" }, true);
       await fetchAvailableSlots();
       setPendingPaymentBookingId(null);
+      setPendingPaymentExpiresAt(null);
       setConfirmedSlotSnapshot(null);
       setTransferTrackingCode("");
       setFormError("پرداخت کارت‌به‌کارت لغو شد و نوبت ثبت نگردید.");
@@ -840,8 +858,16 @@ export default function DynamicBookingPage() {
                     </div>
                   )}
                   <div className="text-right">
-                    <h1 className={isDark ? "font-bold text-base sm:text-lg text-white" : "font-bold text-base sm:text-lg text-[#04222B]"}>
-                      {freelancer.full_name}
+                    <h1 className={isDark ? "font-bold text-base sm:text-lg text-white flex items-center gap-1.5 flex-wrap" : "font-bold text-base sm:text-lg text-[#04222B] flex items-center gap-1.5 flex-wrap"}>
+                      <span>{freelancer.full_name}</span>
+                      {freelancer.is_email_verified && (
+                        <span
+                          title="هویت ایمیل تایید شده است"
+                          className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-500/15 text-sky-400 border border-sky-400/25"
+                        >
+                          ✓ تاییدشده
+                        </span>
+                      )}
                     </h1>
                     <p className={isDark ? "text-xs sm:text-sm text-[#98D8D0] font-medium mt-0.5" : "text-xs sm:text-sm text-[#1D8B94] font-medium mt-0.5"}>
                       {freelancer.headline || "مشاور و متخصص در سولوپورتال"}
@@ -1511,6 +1537,18 @@ export default function DynamicBookingPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                  {confirmedBookingId !== null && (
+                    <a
+                      href={`${getApiV1Base()}/bookings/${confirmedBookingId}/calendar.ics`}
+                      className={
+                        isDark
+                          ? "px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border border-emerald-400/30 transition"
+                          : "px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 transition"
+                      }
+                    >
+                      📅 افزودن به تقویم (.ics)
+                    </a>
+                  )}
                   <button
                     type="button"
                     onClick={handleResetWizard}
@@ -1758,6 +1796,17 @@ export default function DynamicBookingPage() {
                   {formatPrice(selectedService.price)}
                 </strong>
               </div>
+              <div className="pt-1.5 text-[11px] text-amber-400 font-semibold">
+                {paymentCountdownSeconds !== null && paymentCountdownSeconds > 0
+                  ? `⏱ مهلت باقی‌مانده برای ثبت کد پیگیری: ${Math.floor(paymentCountdownSeconds / 60)
+                      .toLocaleString("fa-IR")
+                      .padStart(2, "۰")}:${(paymentCountdownSeconds % 60)
+                      .toLocaleString("fa-IR")
+                      .padStart(2, "۰")}`
+                  : paymentCountdownSeconds === 0
+                  ? "⚠️ مهلت ۱۵ دقیقه‌ای این رزرو به پایان رسیده است؛ لطفاً دوباره نوبت بگیرید."
+                  : "⏱ این بازه زمانی تا ۱۵ دقیقه برای شما رزرو موقت شده است؛ در صورت عدم ثبت کد پیگیری به‌صورت خودکار آزاد می‌شود."}
+              </div>
             </div>
 
             {/* ورودی کد پیگیری تراکنش */}
@@ -1813,7 +1862,7 @@ export default function DynamicBookingPage() {
               </button>
               <button
                 type="submit"
-                disabled={isProcessingPayment}
+                disabled={isProcessingPayment || paymentCountdownSeconds === 0}
                 className="w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white cursor-pointer transition shadow-md"
               >
                 {isProcessingPayment ? "در حال ثبت واریز..." : "ثبت کد پیگیری و تایید رزرو ✓"}

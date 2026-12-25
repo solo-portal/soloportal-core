@@ -45,6 +45,9 @@ def get_available_slots_by_user_id(
     service_id: int | None = None,
     only_available: bool = True,
 ) -> list[TimeSlot]:
+    from app.crud.booking import release_expired_pending_bookings
+
+    release_expired_pending_bookings(db, host_user_id=user_id)
     stmt = (
         select(TimeSlot)
         .options(joinedload(TimeSlot.service), joinedload(TimeSlot.user))

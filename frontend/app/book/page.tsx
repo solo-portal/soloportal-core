@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useLayoutEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { getApiV1Base, getCachedUser, logoutSession, syncSessionUser } from "@/lib/api";
 
 interface SpecialistUser {
   id?: string | number;
@@ -18,6 +19,9 @@ interface SpecialistUser {
   available_slots_count?: number;
   active_services_count?: number;
   next_available_slot?: string | null;
+  average_rating?: number;
+  total_reviews?: number;
+  is_email_verified?: boolean;
 }
 
 const QUICK_FILTER_TAGS = ["", "مشاوره", "تدریس", "برنامه‌نویسی", "طراحی"];
@@ -43,7 +47,6 @@ interface StoredUser {
   slug?: string;
 }
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8001";
 const ITEMS_PER_PAGE = 6;
 
 export default function SpecialistsSearchPage() {
@@ -54,6 +57,7 @@ export default function SpecialistsSearchPage() {
 
   const [query, setQuery] = useState("");
   const [onlyAvailable, setOnlyAvailable] = useState(false);
+  const [sortBy, setSortBy] = useState<"newest" | "rating" | "soonest">("newest");
   const [users, setUsers] = useState<SpecialistUser[]>([]);
   const [currentPage, setCurrentPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -70,16 +74,15 @@ export default function SpecialistsSearchPage() {
       setQuery(initialQuery);
     }
 
-    const token = localStorage.getItem("soloportal_token");
-    const userRaw = localStorage.getItem("soloportal_demo_user");
-    if (token && userRaw) {
-      try {
-        setCurrentUser(JSON.parse(userRaw));
-      } catch {
-        setCurrentUser(null);
-      }
+    const cached = getCachedUser();
+    if (cached) {
+      setCurrentUser(cached);
     }
     setIsMounted(true);
+  }, []);
+
+  useEffect(() => {
+    syncSessionUser().then((me) => setCurrentUser(me));
   }, []);
 
   const toggleTheme = () => {
@@ -88,9 +91,8 @@ export default function SpecialistsSearchPage() {
     localStorage.setItem("soloportal_theme", newTheme ? "dark" : "light");
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem("soloportal_token");
-    localStorage.removeItem("soloportal_demo_user");
+  const handleLogout = async () => {
+    await logoutSession();
     setCurrentUser(null);
     router.refresh();
   };
@@ -122,11 +124,12 @@ export default function SpecialistsSearchPage() {
       try {
         const trimmed = query.trim();
         const url = trimmed
-          ? `${API_BASE_URL}/api/v1/users?q=${encodeURIComponent(trimmed)}`
-          : `${API_BASE_URL}/api/v1/users`;
+          ? `${getApiV1Base()}/users?q=${encodeURIComponent(trimmed)}`
+          : `${getApiV1Base()}/users`;
 
         const res = await fetch(url, {
           cache: "no-store",
+          credentials: "include",
           signal: controller.signal,
         });
 
@@ -166,18 +169,32 @@ export default function SpecialistsSearchPage() {
     return <div className="min-h-screen bg-transparent" />;
   }
 
-  // حذف خودِ کاربر لاگین‌شده از لیست متخصصان قابل رزرو + فیلتر اختیاری دارای وقت آزاد
-  const visibleUsers = users.filter((u) => {
-    if (onlyAvailable && (u.available_slots_count ?? 0) <= 0) {
-      return false;
-    }
-    if (!currentUser) return true;
-    if (currentUser.slug && u.slug === currentUser.slug) return false;
-    if (currentUser.id !== undefined && u.id !== undefined && Number(u.id) === Number(currentUser.id)) {
-      return false;
-    }
-    return true;
-  });
+  // حذف خودِ کاربر لاگین‌شده از لیست متخصصان قابل رزرو + فیلتر وقت آزاد + مرتب‌سازی
+  const visibleUsers = users
+    .filter((u) => {
+      if (onlyAvailable && (u.available_slots_count ?? 0) <= 0) {
+        return false;
+      }
+      if (!currentUser) return true;
+      if (currentUser.slug && u.slug === currentUser.slug) return false;
+      if (currentUser.id !== undefined && u.id !== undefined && Number(u.id) === Number(currentUser.id)) {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (sortBy === "rating") {
+        const rDiff = (b.average_rating ?? 0) - (a.average_rating ?? 0);
+        if (rDiff !== 0) return rDiff;
+        return (b.total_reviews ?? 0) - (a.total_reviews ?? 0);
+      }
+      if (sortBy === "soonest") {
+        const aTime = a.next_available_slot ? new Date(a.next_available_slot).getTime() : Number.MAX_SAFE_INTEGER;
+        const bTime = b.next_available_slot ? new Date(b.next_available_slot).getTime() : Number.MAX_SAFE_INTEGER;
+        return aTime - bTime;
+      }
+      return 0;
+    });
 
   const totalPages = Math.max(1, Math.ceil(visibleUsers.length / ITEMS_PER_PAGE));
   const safePage = Math.min(currentPage, totalPages);
@@ -422,6 +439,23 @@ export default function SpecialistsSearchPage() {
             >
               {onlyAvailable ? "✓ فقط دارای وقت آزاد" : "● فقط دارای وقت آزاد"}
             </button>
+            <select
+              aria-label="مرتب‌سازی متخصصان"
+              value={sortBy}
+              onChange={(e) => {
+                setSortBy(e.target.value as "newest" | "rating" | "soonest");
+                setCurrentPage(1);
+              }}
+              className={
+                isDark
+                  ? "px-3 py-1 rounded-full text-xs font-medium bg-[#04222B] border border-white/15 text-[#98D8D0] cursor-pointer focus:outline-none"
+                  : "px-3 py-1 rounded-full text-xs font-medium bg-white border border-[#98D8D0]/60 text-[#0A3D4A] cursor-pointer focus:outline-none"
+              }
+            >
+              <option value="newest">مرتب‌سازی: جدیدترین</option>
+              <option value="rating">مرتب‌سازی: بالاترین امتیاز ★</option>
+              <option value="soonest">مرتب‌سازی: زودترین وقت آزاد</option>
+            </select>
           </div>
         </div>
 
@@ -608,11 +642,27 @@ export default function SpecialistsSearchPage() {
                       <h2
                         className={
                           isDark
-                            ? "mt-4 text-lg font-extrabold text-white group-hover:text-[#98D8D0] transition"
-                            : "mt-4 text-lg font-extrabold text-[#04222B] group-hover:text-[#1D8B94] transition"
+                            ? "mt-4 text-lg font-extrabold text-white group-hover:text-[#98D8D0] transition flex items-center gap-1.5 flex-wrap"
+                            : "mt-4 text-lg font-extrabold text-[#04222B] group-hover:text-[#1D8B94] transition flex items-center gap-1.5 flex-wrap"
                         }
                       >
-                        {specialist.full_name}
+                        <span>{specialist.full_name}</span>
+                        {specialist.is_email_verified && (
+                          <span
+                            title="هویت ایمیل تایید شده است"
+                            className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-sky-500/15 text-sky-400 border border-sky-400/25"
+                          >
+                            ✓ تاییدشده
+                          </span>
+                        )}
+                        {(specialist.total_reviews ?? 0) > 0 && (
+                          <span className="inline-flex items-center gap-0.5 text-xs font-bold text-amber-400 mr-auto">
+                            ★ {(specialist.average_rating ?? 0).toLocaleString("fa-IR")}
+                            <span className="text-[10px] opacity-70 font-normal">
+                              ({(specialist.total_reviews ?? 0).toLocaleString("fa-IR")})
+                            </span>
+                          </span>
+                        )}
                       </h2>
 
                       <p

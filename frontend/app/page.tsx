@@ -2,6 +2,7 @@
 
 import { useState, useRef, useLayoutEffect, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { getApiV1Base, getCachedUser, logoutSession, syncSessionUser } from "@/lib/api";
 
 interface ServiceItem {
   id: string;
@@ -81,25 +82,25 @@ export default function HomePage() {
     if (savedTheme !== null) {
       setIsDark(savedTheme === "dark");
     }
-    const token = localStorage.getItem("soloportal_token");
-    const savedUser = localStorage.getItem("soloportal_demo_user");
-    if (token && savedUser) {
-      try {
-        const parsed = JSON.parse(savedUser);
-        setAuthUser({
-          fullName: parsed.fullName || "کاربر",
-          slug: parsed.slug || "",
-        });
-      } catch {
-        setAuthUser({ fullName: "کاربر", slug: "" });
-      }
+    const cached = getCachedUser();
+    if (cached) {
+      setAuthUser({
+        fullName: cached.fullName || "کاربر",
+        slug: cached.slug || "",
+      });
     }
     setIsMounted(true);
   }, []);
 
   useEffect(() => {
-    const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8001";
-    fetch(`${apiBase}/api/v1/users`, { cache: "no-store" })
+    syncSessionUser().then((me) => {
+      if (me) {
+        setAuthUser({ fullName: me.fullName || "کاربر", slug: me.slug || "" });
+      } else {
+        setAuthUser(null);
+      }
+    });
+    fetch(`${getApiV1Base()}/users`, { cache: "no-store", credentials: "include" })
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => {
         if (Array.isArray(data)) {
@@ -128,9 +129,8 @@ export default function HomePage() {
     }
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem("soloportal_token");
-    localStorage.removeItem("soloportal_demo_user");
+  const handleLogout = async () => {
+    await logoutSession();
     setAuthUser(null);
   };
 

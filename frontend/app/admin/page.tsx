@@ -1,0 +1,747 @@
+"use client";
+
+import { useState, useEffect, useLayoutEffect, useCallback } from "react";
+import { useRouter } from "next/navigation";
+import { apiRequest, ApiError, logoutSession } from "@/lib/api";
+
+interface AdminOverview {
+  total_users: number;
+  verified_users: number;
+  active_specialists: number;
+  total_bookings: number;
+  held_amount: number;
+  held_count: number;
+  released_amount: number;
+  refund_pending_amount: number;
+  refund_pending_count: number;
+  refunded_amount: number;
+  platform_fee_estimate: number;
+}
+
+interface AdminBookingRow {
+  id: number;
+  code: string;
+  status: string;
+  payment_status: string;
+  price_snapshot: number;
+  amount_paid: number;
+  penalty_amount: number;
+  refund_amount: number;
+  tracking_code?: string | null;
+  payment_method?: string | null;
+  client_name: string;
+  client_email: string;
+  client_phone: string;
+  client_refund_card?: string | null;
+  cancel_reason?: string | null;
+  host_name: string;
+  host_slug: string;
+  host_bank_card_number?: string | null;
+  host_bank_card_holder?: string | null;
+  service_title: string;
+  start_time?: string | null;
+  completed_at?: string | null;
+  settled_at?: string | null;
+  settlement_reference?: string | null;
+  created_at: string;
+}
+
+interface AdminUserRow {
+  id: number;
+  full_name: string;
+  email: string;
+  slug: string;
+  role: string;
+  is_active: boolean;
+  is_email_verified: boolean;
+  bank_card_number?: string | null;
+  created_at: string;
+}
+
+interface AuditLogRow {
+  id: number;
+  actor_id?: number | null;
+  action: string;
+  entity_type: string;
+  entity_id?: number | null;
+  details?: string | null;
+  ip_address?: string | null;
+  created_at: string;
+}
+
+type AdminTab = "finance" | "users" | "audit";
+
+const formatToman = (val: number) => `${(val || 0).toLocaleString("fa-IR")} تومان`;
+
+const formatJalali = (iso?: string | null) => {
+  if (!iso) return "—";
+  try {
+    return new Date(iso).toLocaleString("fa-IR", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      timeZone: "Asia/Tehran",
+    });
+  } catch {
+    return iso;
+  }
+};
+
+export default function AdminPanelPage() {
+  const router = useRouter();
+  const [isDark, setIsDark] = useState(true);
+  const [isMounted, setIsMounted] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [forbidden, setForbidden] = useState(false);
+  const [adminEmail, setAdminEmail] = useState("");
+  const [adminId, setAdminId] = useState<number | null>(null);
+
+  const [tab, setTab] = useState<AdminTab>("finance");
+  const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [bookings, setBookings] = useState<AdminBookingRow[]>([]);
+  const [users, setUsers] = useState<AdminUserRow[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogRow[]>([]);
+
+  const [paymentFilter, setPaymentFilter] = useState<string>("");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  // مودال تسویه (Release / Refund)
+  const [settleTarget, setSettleTarget] = useState<{
+    booking: AdminBookingRow;
+    action: "release" | "refund";
+  } | null>(null);
+  const [settleRef, setSettleRef] = useState("");
+  const [settling, setSettling] = useState(false);
+
+  const showToast = (type: "ok" | "err", text: string) => {
+    setToast({ type, text });
+    setTimeout(() => setToast(null), 4000);
+  };
+
+  useLayoutEffect(() => {
+    const savedTheme = localStorage.getItem("soloportal_theme");
+    if (savedTheme !== null) setIsDark(savedTheme === "dark");
+    setIsMounted(true);
+  }, []);
+
+  const loadAdminData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const me = await apiRequest<{ id: number; email: string; role?: string }>(
+        "/auth/me",
+        { method: "GET" },
+        true
+      );
+      setAdminEmail(me.email);
+      setAdminId(me.id);
+      if ((me.role || "user").toLowerCase() !== "admin") {
+        setForbidden(true);
+        setLoading(false);
+        return;
+      }
+      setForbidden(false);
+
+      const bookingQuery = new URLSearchParams();
+      if (paymentFilter) bookingQuery.set("payment_status", paymentFilter);
+      if (searchQuery.trim()) bookingQuery.set("q", searchQuery.trim());
+      const bQs = bookingQuery.toString() ? `?${bookingQuery.toString()}` : "";
+
+      const [ov, bList, uList, logs] = await Promise.all([
+        apiRequest<AdminOverview>("/admin/overview", { method: "GET" }, true),
+        apiRequest<AdminBookingRow[]>(`/admin/bookings${bQs}`, { method: "GET" }, true),
+        apiRequest<AdminUserRow[]>("/admin/users", { method: "GET" }, true),
+        apiRequest<AuditLogRow[]>("/admin/audit-logs", { method: "GET" }, true),
+      ]);
+      setOverview(ov);
+      setBookings(bList);
+      setUsers(uList);
+      setAuditLogs(logs);
+    } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 401) {
+        router.replace("/login?mode=login&redirect=/admin");
+        return;
+      }
+      if (err instanceof ApiError && err.status === 403) {
+        setForbidden(true);
+      } else {
+        showToast("err", err instanceof Error ? err.message : "خطا در بارگذاری پنل مدیریت.");
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [paymentFilter, searchQuery, router]);
+
+  useEffect(() => {
+    if (isMounted) {
+      loadAdminData();
+    }
+  }, [isMounted, loadAdminData]);
+
+  const handleSettleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settleTarget || settleRef.trim().length < 3) {
+      showToast("err", "کد مرجع بانکی باید حداقل ۳ کاراکتر باشد.");
+      return;
+    }
+    setSettling(true);
+    try {
+      const path =
+        settleTarget.action === "release"
+          ? `/admin/bookings/${settleTarget.booking.id}/release`
+          : `/admin/bookings/${settleTarget.booking.id}/refund`;
+      await apiRequest(
+        path,
+        {
+          method: "POST",
+          body: JSON.stringify({ settlement_reference: settleRef.trim() }),
+        },
+        true
+      );
+      showToast(
+        "ok",
+        settleTarget.action === "release"
+          ? `وجه نوبت ${settleTarget.booking.code} با موفقیت آزاد و تسویه شد.`
+          : `عودت وجه نوبت ${settleTarget.booking.code} با موفقیت ثبت شد.`
+      );
+      setSettleTarget(null);
+      setSettleRef("");
+      await loadAdminData();
+    } catch (err: unknown) {
+      showToast("err", err instanceof Error ? err.message : "خطا در ثبت تسویه.");
+    } finally {
+      setSettling(false);
+    }
+  };
+
+  const handleToggleUser = async (u: AdminUserRow, patch: { role?: string; is_active?: boolean; is_email_verified?: boolean }) => {
+    try {
+      await apiRequest(
+        `/admin/users/${u.id}`,
+        { method: "PATCH", body: JSON.stringify(patch) },
+        true
+      );
+      showToast("ok", `تغییرات حساب ${u.full_name} ذخیره شد.`);
+      await loadAdminData();
+    } catch (err: unknown) {
+      showToast("err", err instanceof Error ? err.message : "خطا در بروزرسانی کاربر.");
+    }
+  };
+
+  const copyText = (txt: string, label: string) => {
+    navigator.clipboard?.writeText(txt);
+    showToast("ok", `${label} کپی شد.`);
+  };
+
+  if (!isMounted) return <div className="min-h-screen bg-transparent" />;
+
+  const cardClass = isDark
+    ? "rounded-2xl border border-white/10 bg-[#04222B]/80 backdrop-blur-xl p-4 sm:p-5"
+    : "rounded-2xl border border-[#98D8D0]/50 bg-white/90 backdrop-blur-xl p-4 sm:p-5 shadow-sm";
+
+  if (forbidden) {
+    return (
+      <div
+        dir="rtl"
+        className={
+          isDark
+            ? "min-h-screen bg-gradient-to-br from-[#04222B] via-[#0A3D4A] to-[#10606F] text-[#E2F4F0] flex items-center justify-center p-6"
+            : "min-h-screen bg-[#F2F8F6] text-[#04222B] flex items-center justify-center p-6"
+        }
+      >
+        <div className={`${cardClass} max-w-md w-full text-center space-y-4`}>
+          <div className="text-3xl">🔒</div>
+          <h1 className="text-lg font-extrabold">دسترسی غیرمجاز (403 Forbidden)</h1>
+          <p className="text-xs opacity-80 leading-relaxed">
+            پنل عملیات مالی و ممیزی فقط برای حساب‌های دارای نقش <strong>مدیر سیستم (admin)</strong> در دسترس است.
+          </p>
+          <a
+            href="/dashboard"
+            className="inline-block px-5 py-2.5 rounded-xl bg-[#1D8B94] hover:bg-[#4FB8B4] text-white text-xs font-bold transition"
+          >
+            بازگشت به داشبورد کاربری
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      dir="rtl"
+      className={
+        isDark
+          ? "min-h-screen bg-gradient-to-br from-[#04222B] via-[#0A3D4A] to-[#10606F] text-[#E2F4F0] font-sans"
+          : "min-h-screen bg-gradient-to-br from-[#E2F4F0] via-[#F2F8F6] to-white text-[#04222B] font-sans"
+      }
+    >
+      {toast && (
+        <div
+          role="status"
+          className={`fixed bottom-5 left-5 z-50 px-4 py-3 rounded-2xl text-xs font-bold shadow-xl border ${
+            toast.type === "ok"
+              ? "bg-emerald-600 text-white border-emerald-400"
+              : "bg-rose-600 text-white border-rose-400"
+          }`}
+        >
+          {toast.text}
+        </div>
+      )}
+
+      {/* هدر پنل ادمین */}
+      <header
+        className={
+          isDark
+            ? "sticky top-0 z-40 border-b border-white/10 bg-[#04222B]/80 backdrop-blur-md"
+            : "sticky top-0 z-40 border-b border-[#98D8D0]/40 bg-white/85 backdrop-blur-md"
+        }
+      >
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-[#1D8B94] text-white font-bold flex items-center justify-center">
+              س
+            </div>
+            <div>
+              <h1 className="text-base sm:text-lg font-extrabold">کنسول مدیریت و تسویه امانی (Admin)</h1>
+              <p className="text-[11px] opacity-70" dir="ltr">
+                {adminEmail}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const next = !isDark;
+                setIsDark(next);
+                localStorage.setItem("soloportal_theme", next ? "dark" : "light");
+              }}
+              className="px-3 py-2 rounded-xl border border-white/15 bg-white/10 text-xs cursor-pointer"
+            >
+              {isDark ? "☀️ روشن" : "🌙 تیره"}
+            </button>
+            <a
+              href="/dashboard"
+              className="px-3.5 py-2 rounded-xl bg-[#1D8B94] hover:bg-[#4FB8B4] text-white text-xs font-bold transition"
+            >
+              داشبورد من
+            </a>
+            <button
+              type="button"
+              onClick={async () => {
+                await logoutSession();
+                router.push("/login?mode=login");
+              }}
+              className="px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-400/25 text-xs font-bold cursor-pointer transition"
+            >
+              خروج
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        {/* کارت‌های KPI */}
+        {overview && (
+          <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className={cardClass}>
+              <div className="text-xs opacity-75">امانت نزد پلتفرم (PAID_HELD)</div>
+              <div className="text-xl font-extrabold text-amber-400 mt-1">{formatToman(overview.held_amount)}</div>
+              <div className="text-[11px] opacity-70 mt-1">
+                {overview.held_count.toLocaleString("fa-IR")} نوبت در صف آزادسازی
+              </div>
+            </div>
+            <div className={cardClass}>
+              <div className="text-xs opacity-75">در صف عودت (REFUND_PENDING)</div>
+              <div className="text-xl font-extrabold text-rose-400 mt-1">
+                {formatToman(overview.refund_pending_amount)}
+              </div>
+              <div className="text-[11px] opacity-70 mt-1">
+                {overview.refund_pending_count.toLocaleString("fa-IR")} نوبت منتظر واریز بازگشت
+              </div>
+            </div>
+            <div className={cardClass}>
+              <div className="text-xs opacity-75">آزادشده و تسویه‌شده (RELEASED)</div>
+              <div className="text-xl font-extrabold text-emerald-400 mt-1">
+                {formatToman(overview.released_amount)}
+              </div>
+              <div className="text-[11px] opacity-70 mt-1">
+                برآورد کارمزد ۵٪: {formatToman(overview.platform_fee_estimate)}
+              </div>
+            </div>
+            <div className={cardClass}>
+              <div className="text-xs opacity-75">کاربران و متخصصان فعال</div>
+              <div className="text-xl font-extrabold mt-1">
+                {overview.total_users.toLocaleString("fa-IR")} کاربر
+              </div>
+              <div className="text-[11px] opacity-70 mt-1">
+                {overview.verified_users.toLocaleString("fa-IR")} ایمیل تاییدشده ·{" "}
+                {overview.active_specialists.toLocaleString("fa-IR")} متخصص فعال
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* تب‌های کنسول */}
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              ["finance", "💳 صف تسویه و مالی (Escrow)"],
+              ["users", "👥 کاربران و نقش‌ها (RBAC)"],
+              ["audit", "🛡️ لاگ ممیزی امنیتی (Audit Log)"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setTab(key)}
+              className={
+                tab === key
+                  ? "px-4 py-2.5 rounded-xl bg-[#1D8B94] text-white text-xs font-bold shadow cursor-pointer"
+                  : isDark
+                  ? "px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-[#98D8D0] text-xs font-semibold cursor-pointer border border-white/10"
+                  : "px-4 py-2.5 rounded-xl bg-white hover:bg-[#E2F4F0] text-[#04222B] text-xs font-semibold cursor-pointer border border-[#98D8D0]/50"
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {loading ? (
+          <div className={`${cardClass} text-center py-12 text-sm opacity-75`}>در حال بارگذاری اطلاعات...</div>
+        ) : tab === "finance" ? (
+          <section className={`${cardClass} space-y-4`}>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  ["", "همه"],
+                  ["PAID_HELD", "امانت (PAID_HELD)"],
+                  ["REFUND_PENDING", "صف عودت (REFUND_PENDING)"],
+                  ["RELEASED", "تسویه‌شده (RELEASED)"],
+                  ["REFUNDED", "عودت‌شده (REFUNDED)"],
+                ].map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setPaymentFilter(val)}
+                    className={
+                      paymentFilter === val
+                        ? "px-3 py-1.5 rounded-lg bg-[#1D8B94] text-white text-[11px] font-bold cursor-pointer"
+                        : "px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] cursor-pointer"
+                    }
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="جستجو بر اساس نام، ایمیل یا کد پیگیری..."
+                className={
+                  isDark
+                    ? "px-3.5 py-2 rounded-xl bg-white/5 border border-white/15 text-xs w-full sm:w-64 focus:outline-none focus:border-[#4FB8B4]"
+                    : "px-3.5 py-2 rounded-xl bg-white border border-[#98D8D0]/60 text-xs w-full sm:w-64 focus:outline-none focus:border-[#1D8B94]"
+                }
+              />
+            </div>
+
+            {bookings.length === 0 ? (
+              <p className="text-center py-8 text-xs opacity-70">هیچ تراکنشی با این فیلتر یافت نشد.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-right border-collapse">
+                  <thead>
+                    <tr className={isDark ? "border-b border-white/10 text-[#98D8D0]" : "border-b border-[#98D8D0]/40 text-[#0A3D4A]"}>
+                      <th className="py-2.5 px-2">کد</th>
+                      <th className="py-2.5 px-2">متخصص / کارت تسویه</th>
+                      <th className="py-2.5 px-2">مراجع / کارت عودت</th>
+                      <th className="py-2.5 px-2">مبلغ / پیگیری</th>
+                      <th className="py-2.5 px-2">وضعیت</th>
+                      <th className="py-2.5 px-2">اقدام ادمین</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/10">
+                    {bookings.map((b) => (
+                      <tr key={b.id} className="hover:bg-white/5">
+                        <td className="py-3 px-2 font-mono font-bold">{b.code}</td>
+                        <td className="py-3 px-2">
+                          <div className="font-semibold">{b.host_name}</div>
+                          <div className="text-[11px] opacity-70">{b.service_title}</div>
+                          {b.host_bank_card_number && (
+                            <button
+                              type="button"
+                              onClick={() => copyText(b.host_bank_card_number!, "کارت متخصص")}
+                              className="mt-1 text-[10px] font-mono text-[#4FB8B4] hover:underline cursor-pointer"
+                              dir="ltr"
+                            >
+                              {b.host_bank_card_number} ({b.host_bank_card_holder || "کپی"})
+                            </button>
+                          )}
+                        </td>
+                        <td className="py-3 px-2">
+                          <div className="font-semibold">{b.client_name}</div>
+                          <div className="text-[11px] opacity-70" dir="ltr">
+                            {b.client_phone}
+                          </div>
+                          {b.client_refund_card && (
+                            <button
+                              type="button"
+                              onClick={() => copyText(b.client_refund_card!, "کارت عودت مراجع")}
+                              className="mt-1 text-[10px] font-mono text-rose-300 hover:underline cursor-pointer"
+                              dir="ltr"
+                            >
+                              عودت: {b.client_refund_card}
+                            </button>
+                          )}
+                        </td>
+                        <td className="py-3 px-2">
+                          <div className="font-bold">{formatToman(b.amount_paid || b.price_snapshot)}</div>
+                          {b.tracking_code && (
+                            <div className="text-[10px] opacity-75 font-mono">فیش: {b.tracking_code}</div>
+                          )}
+                          {b.refund_amount > 0 && (
+                            <div className="text-[10px] text-rose-300">
+                              عودت: {formatToman(b.refund_amount)} (جریمه: {formatToman(b.penalty_amount)})
+                            </div>
+                          )}
+                          {b.settlement_reference && (
+                            <div className="text-[10px] text-emerald-400 font-mono">
+                              مرجع تسویه: {b.settlement_reference}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-2">
+                          <span className="inline-block px-2 py-0.5 rounded-lg text-[10px] font-bold bg-white/10">
+                            {b.payment_status}
+                          </span>
+                          <div className="text-[10px] opacity-65 mt-0.5">{b.status}</div>
+                        </td>
+                        <td className="py-3 px-2">
+                          {b.payment_status === "PAID_HELD" && b.status !== "CANCELLED" && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSettleTarget({ booking: b, action: "release" });
+                                setSettleRef("");
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              آزادسازی وجه
+                            </button>
+                          )}
+                          {b.payment_status === "REFUND_PENDING" && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSettleTarget({ booking: b, action: "refund" });
+                                setSettleRef("");
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              ثبت عودت وجه
+                            </button>
+                          )}
+                          {(b.payment_status === "RELEASED" || b.payment_status === "REFUNDED") && (
+                            <span className="text-[11px] text-emerald-400 font-semibold">
+                              ✓ تسویه در {formatJalali(b.settled_at)}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        ) : tab === "users" ? (
+          <section className={`${cardClass} overflow-x-auto`}>
+            <table className="w-full text-xs text-right border-collapse">
+              <thead>
+                <tr className={isDark ? "border-b border-white/10 text-[#98D8D0]" : "border-b border-[#98D8D0]/40 text-[#0A3D4A]"}>
+                  <th className="py-2.5 px-2">شناسه</th>
+                  <th className="py-2.5 px-2">نام و ایمیل</th>
+                  <th className="py-2.5 px-2">اسلاگ</th>
+                  <th className="py-2.5 px-2">نقش / تایید ایمیل</th>
+                  <th className="py-2.5 px-2">وضعیت</th>
+                  <th className="py-2.5 px-2">مدیریت</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/10">
+                {users.map((u) => (
+                  <tr key={u.id} className="hover:bg-white/5">
+                    <td className="py-2.5 px-2 font-mono">#{u.id}</td>
+                    <td className="py-2.5 px-2">
+                      <div className="font-semibold">{u.full_name}</div>
+                      <div className="text-[11px] opacity-70" dir="ltr">
+                        {u.email}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-2 font-mono" dir="ltr">
+                      /{u.slug}
+                    </td>
+                    <td className="py-2.5 px-2">
+                      <span
+                        className={`px-2 py-0.5 rounded-lg text-[10px] font-bold ${
+                          u.role === "admin"
+                            ? "bg-purple-500/20 text-purple-300"
+                            : "bg-white/10 text-[#98D8D0]"
+                        }`}
+                      >
+                        {u.role}
+                      </span>
+                      <span className="mr-2 text-[10px]">
+                        {u.is_email_verified ? "✓ تاییدشده" : "⏳ تاییدنشده"}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-2">
+                      {u.is_active ? (
+                        <span className="text-emerald-400 font-semibold">فعال</span>
+                      ) : (
+                        <span className="text-rose-400 font-semibold">مسدود</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-2 flex flex-wrap gap-1.5">
+                      {u.id !== adminId && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleToggleUser(u, { role: u.role === "admin" ? "user" : "admin" })
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] cursor-pointer"
+                          >
+                            {u.role === "admin" ? "تبدیل به کاربر" : "ارتقا به ادمین"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleUser(u, { is_active: !u.is_active })}
+                            className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-[11px] cursor-pointer"
+                          >
+                            {u.is_active ? "مسدودسازی" : "فعال‌سازی"}
+                          </button>
+                        </>
+                      )}
+                      {!u.is_email_verified && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleUser(u, { is_email_verified: true })}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-600/25 text-emerald-300 text-[11px] cursor-pointer"
+                        >
+                          تایید ایمیل
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        ) : (
+          <section className={`${cardClass} overflow-x-auto`}>
+            <table className="w-full text-xs text-right border-collapse">
+              <thead>
+                <tr className={isDark ? "border-b border-white/10 text-[#98D8D0]" : "border-b border-[#98D8D0]/40 text-[#0A3D4A]"}>
+                  <th className="py-2.5 px-2">زمان</th>
+                  <th className="py-2.5 px-2">عملیات</th>
+                  <th className="py-2.5 px-2">موجودیت</th>
+                  <th className="py-2.5 px-2">IP</th>
+                  <th className="py-2.5 px-2">جزئیات</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/10">
+                {auditLogs.map((log) => (
+                  <tr key={log.id} className="hover:bg-white/5">
+                    <td className="py-2 px-2 whitespace-nowrap text-[11px]">
+                      {formatJalali(log.created_at)}
+                    </td>
+                    <td className="py-2 px-2 font-mono text-[11px] text-[#4FB8B4]" dir="ltr">
+                      {log.action}
+                    </td>
+                    <td className="py-2 px-2 font-mono text-[11px]" dir="ltr">
+                      {log.entity_type}
+                      {log.entity_id ? `#${log.entity_id}` : ""}
+                    </td>
+                    <td className="py-2 px-2 font-mono text-[11px] opacity-75" dir="ltr">
+                      {log.ip_address || "—"}
+                    </td>
+                    <td className="py-2 px-2 font-mono text-[10px] opacity-80 max-w-xs truncate" dir="ltr">
+                      {log.details || "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
+      </main>
+
+      {/* مودال تایید تسویه بانکی */}
+      {settleTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form onSubmit={handleSettleSubmit} className={`${cardClass} max-w-md w-full space-y-4`}>
+            <h2 className="text-base font-extrabold">
+              {settleTarget.action === "release"
+                ? `آزادسازی وجه نوبت ${settleTarget.booking.code}`
+                : `ثبت عودت وجه نوبت ${settleTarget.booking.code}`}
+            </h2>
+            <p className="text-xs opacity-80 leading-relaxed">
+              {settleTarget.action === "release"
+                ? `واریز خالص به متخصص (${settleTarget.booking.host_name}) — کارت: ${
+                    settleTarget.booking.host_bank_card_number || "ثبت نشده"
+                  }`
+                : `مبلغ عودت به مراجع (${settleTarget.booking.client_name}): ${formatToman(
+                    settleTarget.booking.refund_amount
+                  )}`}
+            </p>
+            <div>
+              <label htmlFor="settle-ref" className="block text-xs font-bold mb-1.5">
+                کد مرجع / شماره پیگیری پایا یا کارت‌به‌کارت
+              </label>
+              <input
+                id="settle-ref"
+                type="text"
+                dir="ltr"
+                required
+                value={settleRef}
+                onChange={(e) => setSettleRef(e.target.value)}
+                placeholder="مثلاً: PAYA-14051025-9941"
+                className={
+                  isDark
+                    ? "w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/20 text-sm text-white text-left"
+                    : "w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#98D8D0] text-sm text-[#04222B] text-left"
+                }
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSettleTarget(null)}
+                className="px-4 py-2 rounded-xl bg-white/10 text-xs font-bold cursor-pointer"
+              >
+                انصراف
+              </button>
+              <button
+                type="submit"
+                disabled={settling}
+                className="px-4 py-2 rounded-xl bg-[#1D8B94] hover:bg-[#4FB8B4] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+              >
+                {settling ? "در حال ثبت..." : "تایید و ثبت نهایی"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

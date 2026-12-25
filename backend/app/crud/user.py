@@ -2,7 +2,10 @@ from datetime import datetime, timezone
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.security import get_password_hash
+from app.models.booking import Booking
+from app.models.review import Review
 from app.models.service import Service
 from app.models.time_slot import TimeSlot
 from app.models.user import User
@@ -44,7 +47,10 @@ def search_users(db: Session, query: str | None = None, limit: int = 50) -> list
 def search_users_with_stats(
     db: Session, query: str | None = None, limit: int = 50
 ) -> list[UserDirectoryRead]:
-    """جستجوی متخصصان فعال به همراه تعداد خدمات فعال، وقت‌های آزاد و نزدیک‌ترین زمان خالی."""
+    """جستجوی متخصصان فعال به همراه تعداد خدمات فعال، وقت‌های آزاد، نزدیک‌ترین زمان خالی و میانگین امتیاز."""
+    from app.crud.booking import release_expired_pending_bookings
+
+    release_expired_pending_bookings(db)
     users = search_users(db, query=query, limit=limit)
     if not users:
         return []
@@ -75,15 +81,33 @@ def search_users_with_stats(
     ).all()
     slot_stats = {uid: (count, next_slot) for uid, count, next_slot in slot_rows}
 
+    review_rows = db.execute(
+        select(
+            Review.host_id,
+            func.count(Review.id),
+            func.avg(Review.rating),
+        )
+        .join(Booking, Review.booking_id == Booking.id)
+        .where(Review.host_id.in_(user_ids), Booking.status != "CANCELLED")
+        .group_by(Review.host_id)
+    ).all()
+    review_stats = {
+        uid: (int(cnt), round(float(avg_val), 1) if avg_val is not None else 0.0)
+        for uid, cnt, avg_val in review_rows
+    }
+
     results: list[UserDirectoryRead] = []
     for user in users:
         slots_count, next_slot = slot_stats.get(user.id, (0, None))
+        total_reviews, avg_rating = review_stats.get(user.id, (0, 0.0))
         results.append(
             UserDirectoryRead.model_validate(user).model_copy(
                 update={
                     "active_services_count": service_counts.get(user.id, 0),
                     "available_slots_count": slots_count,
                     "next_available_slot": next_slot,
+                    "average_rating": avg_rating,
+                    "total_reviews": total_reviews,
                 }
             )
         )
@@ -91,8 +115,10 @@ def search_users_with_stats(
 
 
 def create_user(db: Session, user_in: UserCreate) -> User:
+    normalized_email = str(user_in.email).lower().strip()
+    assigned_role = "admin" if normalized_email in settings.admin_emails_set else "user"
     db_user = User(
-        email=str(user_in.email).lower().strip(),
+        email=normalized_email,
         hashed_password=get_password_hash(user_in.password),
         full_name=user_in.full_name.strip(),
         slug=user_in.slug.lower().strip(),
@@ -107,6 +133,8 @@ def create_user(db: Session, user_in: UserCreate) -> User:
         experience_years=user_in.experience_years,
         bank_card_number=user_in.bank_card_number,
         bank_card_holder=user_in.bank_card_holder.strip() if user_in.bank_card_holder else None,
+        role=assigned_role,
+        is_email_verified=False,
     )
     db.add(db_user)
     db.commit()

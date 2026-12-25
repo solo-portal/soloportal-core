@@ -3,6 +3,7 @@ from sqlalchemy import Boolean, DateTime, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base
 
+
 class User(Base):
     __tablename__ = "users"
 
@@ -22,6 +23,15 @@ class User(Base):
     bank_card_number: Mapped[str | None] = mapped_column(String(25), nullable=True)
     bank_card_holder: Mapped[str | None] = mapped_column(String(150), nullable=True)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(
+        String(20), default="user", server_default="user", nullable=False
+    )
+    is_email_verified: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
+    )
+    token_version: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(
@@ -42,4 +52,7 @@ class User(Base):
     )
     bookings_made: Mapped[list["Booking"]] = relationship(
         "Booking", foreign_keys="Booking.client_id", back_populates="client", cascade="all, delete-orphan"
+    )
+    refresh_tokens: Mapped[list["RefreshToken"]] = relationship(
+        "RefreshToken", back_populates="user", cascade="all, delete-orphan"
     )

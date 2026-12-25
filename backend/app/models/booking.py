@@ -36,6 +36,9 @@ class Booking(Base):
     payment_status: Mapped[str] = mapped_column(
         String(30), default="FREE", server_default="FREE", nullable=False
     )
+    price_snapshot: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
     amount_paid: Mapped[int] = mapped_column(
         Integer, default=0, server_default="0", nullable=False
     )
@@ -45,6 +48,21 @@ class Booking(Base):
         Integer, default=0, server_default="0", nullable=False
     )
     refund_amount: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    client_refund_card: Mapped[str | None] = mapped_column(String(25), nullable=True)
+    cancel_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    settled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    settlement_reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    rescheduled_count: Mapped[int] = mapped_column(
         Integer, default=0, server_default="0", nullable=False
     )
     hidden_by_host: Mapped[bool] = mapped_column(

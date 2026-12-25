@@ -13,14 +13,14 @@ A lightweight, streamlined booking and scheduling platform designed for freelanc
 ## 📌 ۱. تعریف مسئله و محدوده پروژه (Problem Statement & Scope)
 
 متخصصان مستقل، مشاوران و فریلنسرها برای هماهنگی جلسات با مراجعان خود زمان زیادی را صرف پاسخگویی به پیام‌های تکراری، بررسی تقویم و جلوگیری از تداخل جلسات می‌کنند.  
-**SoloPortal Lite** یک پورتال شخصی به هر فریلنسر (با آدرس اختصاصی `/book/{slug}`) می‌دهد تا پروفایل تخصصی، خدمات (`Service`) و بازه‌های زمانی خالی (`TimeSlot`) خود را روی تقویم شمسی (Jalali) تعریف کند و مشتریان بتوانند به‌صورت آنلاین وقت جلسه را رزرو کنند. این پلتفرم با قفل سطح ردیف در پایگاه داده (`SELECT FOR UPDATE`) و ایندکس یکتای شرطی (`uq_bookings_active_slot`)، مشکل رزرو دوگانه (Double-booking) را بدون نیاز به صف‌های پیچیده پس‌زمینه حل می‌کند و قابلیت‌هایی مانند لغو دو مرحله‌ای با تایید طرف مقابل، لینک جلسه آنلاین، اعلان‌های درون‌برنامه‌ای/SMTP و درگاه پرداخت آزمایشی (Sandbox) را در اختیار می‌گذارد.
+**SoloPortal Lite** یک پورتال شخصی به هر فریلنسر (با آدرس اختصاصی `/book/{slug}`) می‌دهد تا پروفایل تخصصی، خدمات (`Service`) و بازه‌های زمانی خالی (`TimeSlot`) خود را روی تقویم شمسی (Jalali) تعریف کند و مشتریان بتوانند به‌صورت آنلاین وقت جلسه را رزرو کنند. این پلتفرم با قفل سطح ردیف در پایگاه داده (`SELECT FOR UPDATE`)، ایندکس یکتای شرطی (`uq_bookings_active_slot`) و آزادسازی تنبل مهلت پرداخت (`Lazy Expiration / expires_at`)، مشکل رزرو دوگانه (Double-booking) را بدون نیاز به صف‌های پیچیده پس‌زمینه حل می‌کند و قابلیت‌هایی مانند احراز هویت امن مبتنی بر کوکی `HttpOnly` با چرخش `Refresh Token`، کد یک‌بارمصرف ایمیلی (`Email OTP`)، کنترل نقش `RBAC` و کنسول تسویه امانی (`/admin`)، لغو یک‌طرفه فوری با جریمه پلکانی، جابه‌جایی زمان نوبت (`Reschedule`)، خروجی تقویم `.ics`، لینک جلسه آنلاین و اعلان‌های درون‌برنامه‌ای/SMTP را در اختیار می‌گذارد.
 
 ### اولویت‌بندی نیازمندی‌ها با چارچوب MoSCoW
 
 | دسته اولویت | قابلیت‌های در نظر گرفته‌شده در SoloPortal Lite |
 | :--- | :--- |
-| **Must-Have (باید باشد - هسته اصلی MVP)** | ۱. ثبت‌نام، ورود و خروج واقعی همراه با احراز هویت و کنترل دسترسی در بک‌اند (JWT Authentication & Authorization).<br>۲. ایجاد پروفایل عمومی فریلنسر با شناسه یکتا (`slug`)، عنوان تخصصی (`headline`)، جستجوی متخصصان و مدیریت خدمات و تعرفه‌ها (`Service`).<br>۳. تعریف بازه‌های زمانی خالی متصل به خدمت (`TimeSlot`) با تقویم شمسی توسط فریلنسر.<br>۴. مشاهده اوقات خالی و ثبت رزرو (`Booking`) توسط مشتری همراه با جلوگیری از رزرو هم‌زمان (خطای `409 Conflict`) و جلوگیری از رزرو از پورتال شخصی خود (`400 Bad Request`).<br>۵. مشاهده لیست رزروها در داشبورد و مدیریت لغو دو مرحله‌ای (درخواست، انصراف و تایید طرف مقابل) و حذف تاریخچه لغوشده. |
-| **Should-Have (بهتر است باشد)** | ۱. پرداخت کارت‌به‌کارت امانی به حساب واسط پلتفرم (Escrow: `FREE` / `PENDING` / `PAID_HELD` / `REFUND_PENDING` / `REFUNDED` / `RELEASED`) همراه با کد پیگیری، جریمه پلکانی لغو و ثبت شماره کارت بانکی تسویه متخصص.<br>۲. پشتیبانی از نمایش تقویم شمسی (Jalali Calendar) در رابط کاربری و پاکسازی خودکار/دستی ساعات منقضی‌شده.<br>۳. لینک جلسه آنلاین روی خدمات و رزروها و سیستم اعلان‌های درون‌برنامه‌ای به همراه ارسال امن ایمیل از طریق SMTP. |
+| **Must-Have (باید باشد - هسته اصلی MVP)** | ۱. ثبت‌نام، ورود و خروج واقعی در سرور همراه با نشست `HttpOnly Cookie`، چرخش `Refresh Token`، ابطال فوری توکن (`token_version`)، تایید ایمیل و ورود بدون رمز `Email OTP`، بازیابی رمز عبور، `Rate Limiting` و کنترل دسترسی `RBAC` (`user`/`admin`).<br>۲. ایجاد پروفایل عمومی فریلنسر با شناسه یکتا (`slug`)، عنوان تخصصی (`headline`)، جستجو و مرتب‌سازی متخصصان (بر اساس امتیاز و نزدیک‌ترین وقت) و مدیریت خدمات (`Service` همراه با توقف موقت `is_active`).<br>۳. تعریف بازه‌های زمانی خالی متصل به خدمت (`TimeSlot`) با تقویم شمسی (تکی و دسته‌ای هفتگی) توسط فریلنسر.<br>۴. مشاهده اوقات خالی و ثبت رزرو (`Booking`) توسط مشتری همراه با جلوگیری از رزرو هم‌زمان (خطای `409 Conflict`)، مهلت ۱۵ دقیقه‌ای پرداخت (`expires_at`)، تثبیت قیمت (`price_snapshot`) و جلوگیری از رزرو از پورتال شخصی خود (`400 Bad Request`).<br>۵. مشاهده لیست رزروها در داشبورد، ثبت اتمام جلسه (`COMPLETED`)، جابه‌جایی زمان نوبت (`Reschedule`)، لغو یک‌طرفه فوری با جریمه پلکانی و پنهان‌سازی مستقل تاریخچه. |
+| **Should-Have (بهتر است باشد)** | ۱. چرخه کامل پرداخت کارت‌به‌کارت امانی به حساب واسط پلتفرم (Escrow: `FREE` / `PENDING` / `EXPIRED` / `PAID_HELD` / `RELEASED` / `REFUND_PENDING` / `REFUNDED`) همراه با کد پیگیری یکتا، کنسول تسویه ادمین (`/admin`) و لاگ ممیزی (`AuditLog`).<br>۲. پشتیبانی از نمایش تقویم شمسی (Jalali Calendar)، خروجی استاندارد تقویم (`.ics` و Google Calendar) و پاکسازی خودکار/دستی ساعات منقضی‌شده.<br>۳. لینک جلسه آنلاین روی خدمات و رزروها، سیستم اعلان‌های کلیکی درون‌برنامه‌ای به همراه ارسال امن ایمیل از طریق SMTP و تاریخچه CRM مشتریان. |
 | **Could-Have (می‌تواند باشد)** | ۱. ویرایش مشخصات پروفایل (`headline`، `bio`، `slug`، `phone_number`) همراه با پیش‌نمایش زنده کارت عمومی.<br>۲. آمار عملکرد داشبورد و فهرست مشتریان یکتا. |
 | **Won't-Have (فعلاً نخواهد بود - خارج از محدوده ترم)** | ۱. اتصال تجاری به شاپرک و تسویه حساب بانکی واقعی.<br>۲. همگام‌سازی دوطرفه با تقویم گوگل (Google Calendar) و سیستم چت زنده. |
 
@@ -141,6 +141,8 @@ erDiagram
     USER ||--o{ NOTIFICATION : "receives (1 to 0..*)"
     USER ||--o{ REVIEW : "receives (1 to 0..*)"
     USER ||--o{ REVIEW : "writes (1 to 0..*)"
+    USER ||--o{ REFRESH_TOKEN : "holds sessions (1 to 0..*)"
+    USER ||--o{ AUDIT_LOG : "actors (1 to 0..*)"
     SERVICE ||--o{ TIME_SLOT : "bound to (1 to 0..*)"
     SERVICE ||--o{ BOOKING : "selected in (1 to 0..*)"
     TIME_SLOT ||--o{ BOOKING : "booking history (1 to 0..*)"
@@ -163,9 +165,42 @@ erDiagram
         string bank_card_number
         string bank_card_holder
         string hashed_password
+        string role "user | admin"
+        boolean is_email_verified
+        int token_version
         boolean is_active
         datetime created_at
         datetime updated_at
+    }
+    OTP_CODE {
+        int id PK
+        string email
+        string purpose "email_verify | login_otp | password_reset"
+        string code_hash
+        int attempts
+        datetime expires_at
+        datetime used_at
+        datetime created_at
+    }
+    REFRESH_TOKEN {
+        int id PK
+        int user_id FK
+        string token_hash UK
+        string user_agent
+        string ip_address
+        datetime expires_at
+        datetime revoked_at
+        datetime created_at
+    }
+    AUDIT_LOG {
+        int id PK
+        int actor_id FK
+        string action
+        string entity_type
+        int entity_id
+        string details
+        string ip_address
+        datetime created_at
     }
     SERVICE {
         int id PK
@@ -198,15 +233,23 @@ erDiagram
         string client_phone
         string notes
         string meeting_link
-        string payment_status "FREE | PENDING | PAID | PAID_HELD | REFUND_PENDING | REFUNDED | RELEASED"
+        string payment_status "FREE | PENDING | EXPIRED | PAID | PAID_HELD | REFUND_PENDING | REFUNDED | RELEASED"
+        int price_snapshot
         int amount_paid
         string tracking_code
         string payment_method
         int penalty_amount
         int refund_amount
+        string client_refund_card
+        string cancel_reason
+        datetime expires_at
+        datetime completed_at
+        datetime settled_at
+        string settlement_reference
+        int rescheduled_count
         boolean hidden_by_host
         boolean hidden_by_client
-        string status "CONFIRMED | CANCEL_PENDING_HOST | CANCEL_PENDING_CLIENT | CANCELLED"
+        string status "CONFIRMED | COMPLETED | CANCEL_PENDING_HOST | CANCEL_PENDING_CLIENT | CANCELLED"
         datetime created_at
     }
     NOTIFICATION {
@@ -238,9 +281,17 @@ erDiagram
 | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/api/health` | بدون ورودی | وضعیت سلامت سرویس و اتصال دیتابیس (`200 OK`) | `503` خطای اتصال پایگاه داده |
 | `POST` | `/api/v1/users` | اطلاعات ثبت‌نام (`UserCreate`) در بدنه JSON | اطلاعات کاربر ایجادشده (`201 Created`) | `400` ایمیل یا اسلاگ تکراری / `422` خطای اعتبارسنجی |
-| `POST` | `/api/v1/auth/login` | ایمیل و رمز عبور در بدنه JSON (`LoginRequest`) | توکن دسترسی JWT (`200 OK`) | `401` اطلاعات ورود نامعتبر |
-| `GET` | `/api/v1/auth/me` | توکن احراز هویت در Header | پروفایل کاربر جاری (`200 OK`) | `401` احراز هویت نامعتبر |
-| `POST` | `/api/v1/auth/change-password` | رمز عبور فعلی و رمز جدید + توکن | پیام تغییر موفق رمز (`200 OK`) | `400` رمز فعلی اشتباه / `401` عدم لاگین |
+| `POST` | `/api/v1/auth/login` | ایمیل و رمز عبور در بدنه JSON (`LoginRequest`) | صدور کوکی‌های `HttpOnly` (`access` + `refresh`) + توکن JWT (`200 OK`) | `401` نامعتبر / `429` محدودیت نرخ |
+| `POST` | `/api/v1/auth/refresh` | کوکی `HttpOnly` (`sp_refresh_token`) | چرخش توکن (`Refresh Token Rotation`) و صدور نشست جدید (`200 OK`) | `401` منقضی یا سرقت نشست |
+| `POST` | `/api/v1/auth/logout` | کوکی/توکن نشست جاری | ابطال فوری توکن در سرور (`token_version++`) و پاکسازی کوکی‌ها (`200 OK`) | — |
+| `POST` | `/api/v1/auth/logout-all` | نشست معتبر | ابطال تمامی نشست‌های فعال کاربر در همه دستگاه‌ها (`200 OK`) | `401` عدم لاگین |
+| `GET` | `/api/v1/auth/sessions` | نشست معتبر | لیست نشست‌های فعال کاربر (IP و زمان ورود) (`200 OK`) | `401` عدم لاگین |
+| `POST` | `/api/v1/auth/otp/request` | ایمیل و هدف (`email_verify` / `login_otp` / `password_reset`) | ارسال کد ۶ رقمی OTP با مهلت ۵ دقیقه و Cooldown (`200 OK`) | `429` محدودیت نرخ |
+| `POST` | `/api/v1/auth/otp/verify-email` | ایمیل و کد ۶ رقمی | تایید مالکیت ایمیل (`is_email_verified = true`) (`200 OK`) | `400` کد اشتباه یا منقضی |
+| `POST` | `/api/v1/auth/otp/login` | ایمیل و کد ۶ رقمی | ورود بدون رمز عبور (Passwordless) و صدور کوکی `HttpOnly` (`200 OK`) | `400` / `401` کد نامعتبر |
+| `POST` | `/api/v1/auth/password-reset/request` و `confirm` | ایمیل، کد OTP و رمز جدید قوی | بازیابی رمز عبور و ابطال کل نشست‌های قبلی (`200 OK`) | `400` / `422` / `429` |
+| `GET` | `/api/v1/auth/me` | کوکی `HttpOnly` یا هدر Bearer | پروفایل کاربر جاری شامل `role` و `is_email_verified` (`200 OK`) | `401` احراز هویت نامعتبر |
+| `POST` | `/api/v1/auth/change-password` | رمز فعلی و رمز جدید قوی (۸+ کاراکتر، حرف و عدد) | تغییر رمز، ابطال نشست‌های قدیمی و صدور نشست تازه (`200 OK`) | `400` رمز فعلی اشتباه / `422` رمز ضعیف |
 | `PUT` | `/api/v1/users/me` | تغییرات نام، اسلاگ، عنوان، بیو، آواتار، تلفن، تاریخ تولد، استان، شهر، تحصیلات، سابقه، شماره کارت و نام صاحب حساب + توکن | پروفایل به‌روزشده (`200 OK`) | `400` اسلاگ تکراری / `422` فرمت نامعتبر / `401` عدم لاگین |
 | `GET` | `/api/v1/users?q=...` | عبارت جستجوی اختیاری `q` | لیست عمومی متخصصان فعال (بدون ایمیل/موبایل) همراه با تعداد وقت آزاد، خدمات فعال و نزدیک‌ترین زمان (`200 OK`) | `422` خطای پارامتر |
 | `GET` | `/api/v1/users/{slug}` | شناسه یکتای فریلنسر (`slug`) در URL | اطلاعات پروفایل عمومی فریلنسر (`UserPublicRead` — بدون ایمیل، موبایل و تاریخ تولد) (`200 OK`) | `404` کاربر یافت نشد |
@@ -260,7 +311,12 @@ erDiagram
 | `PATCH` | `/api/v1/bookings/{id}/meeting-link` | `meeting_link` در بدنه JSON + توکن میزبان | رزرو به‌روزشده (`200 OK`) | `403` فقط میزبان مجاز است / `404` یافت نشد |
 | `POST` | `/api/v1/bookings/{id}/pay` | `tracking_code` و `payment_method` در بدنه JSON (`BookingPaymentRequest`) + توکن مراجع | رزرو با وضعیت `PAID_HELD` و آزادسازی لینک جلسه (`200 OK`) | `400` کد پیگیری تکراری، وضعیت نامعتبر یا منقضی‌شده / `403` فقط مراجع / `422` کد کوتاه |
 | `POST` | `/api/v1/bookings/{id}/pay/cancel` | شناسه رزرو در URL + توکن مراجع | لغو رزرو پرداخت‌نشده و آزادسازی اسلات (`200 OK`) | `400` وضعیت نامعتبر / `403` فقط مراجع مجاز است |
-| `DELETE` | `/api/v1/bookings/{id}` | شناسه رزرو در URL + توکن | لغو فوری نوبت، آزادسازی اسلات و محاسبه جریمه/عودت (`REFUND_PENDING`) (`200 OK`) | `400` قبلاً لغو شده یا زمان نوبت گذشته / `403` عدم دسترسی |
+| `DELETE` | `/api/v1/bookings/{id}` | شناسه رزرو + بدنه اختیاری (`reason`, `refund_card`) | لغو یک‌طرفه فوری، آزادسازی اسلات و محاسبه جریمه/عودت (`REFUND_PENDING`) (`200 OK`) | `400` قبلاً لغو/انجام شده یا گذشته / `403` عدم دسترسی |
+| `POST` | `/api/v1/bookings/{id}/complete` | شناسه رزرو + نشست میزبان | ثبت اتمام جلسه (`COMPLETED`) و ارسال اعلان ثبت امتیاز (`200 OK`) | `400` قبل از زمان جلسه یا پرداخت‌نشده / `403` فقط میزبان |
+| `POST` | `/api/v1/bookings/{id}/reschedule` | `new_slot_id` + نشست میزبان یا مراجع | جابه‌جایی زمان نوبت به بازه آزاد دیگر با قفل بدون Deadlock (حداکثر ۲ بار) (`200 OK`) | `400` سقف مجاز یا خدمت ناهمسان / `409` پر بودن بازه |
+| `GET` | `/api/v1/bookings/{id}/calendar.ics` | شناسه رزرو + نشست میزبان یا مراجع | دانلود فایل استاندارد تقویم RFC 5545 (`.ics`) (`200 OK`) | `403` فقط طرفین رزرو / `404` یافت نشد |
+| `GET` | `/api/v1/admin/overview` و `/bookings` و `/users` و `/audit-logs` | نشست با نقش `admin` (`RBAC`) | آمار کلان Escrow، صف تسویه/عودت، مدیریت نقش‌ها و لاگ ممیزی (`200 OK`) | `403` فقط مدیر سیستم (`admin`) |
+| `POST` | `/api/v1/admin/bookings/{id}/release` و `/refund` | `settlement_reference` + نشست `admin` | آزادسازی وجه (`PAID_HELD → RELEASED`) یا تکمیل عودت (`REFUND_PENDING → REFUNDED`) (`200 OK`) | `400` وضعیت نامعتبر / `403` فقط مدیر سیستم |
 | `POST` | `/api/v1/bookings/{id}/cancel/approve` | شناسه رزرو در URL + توکن طرف مقابل | تایید لغو برای درخواست‌های معلق قدیمی (`200 OK`) | `400` درخواست معلق نیست یا گذشته / `403` عدم دسترسی |
 | `POST` | `/api/v1/bookings/{id}/cancel/withdraw` | شناسه رزرو در URL + توکن | انصراف از درخواست لغو معلق (`200 OK`) | `400` درخواست فعالی نیست / `403` عدم دسترسی |
 | `DELETE` | `/api/v1/bookings/{id}/history` | شناسه رزرو لغوشده یا تاریخ‌گذشته + توکن | پنهان‌سازی مستقل نوبت از تاریخچه همان کاربر (`hidden_by_host`/`client`) بدون حذف درآمد/تاریخچه طرف مقابل (`200 OK`) | `400` فقط رزرو لغوشده یا گذشته قابل حذف است / `403` عدم دسترسی |
@@ -272,18 +328,18 @@ erDiagram
 
 ---
 
-## 🌐 ۶. طرح استقرار آنلاین و محدودیت‌ها (Deployment & Hosting Plan)
+## 🌐 ۶. طرح استقرار آنلاین و محدودیت‌ها (Deployment & Hosting Plan — Runflare)
 
-محصول نهایی به صورت آنلاین و تحت پروتکل امن **HTTPS** روی ساب‌دامنه‌های معتبر عمومی مستقر می‌شود:
-* **فرانت‌اند (Next.js):** میزبانی روی پلتفرم **Vercel** (یا سرویس ابری مشابه) متصل به مخزن GitHub با گواهی SSL خودکار.
-* **بک‌اند (FastAPI):** میزبانی روی سرویس **Render** (یا **Railway / Liara**).
-* **پایگاه داده (PostgreSQL):** استفاده از سرویس دیتابیس ابری مدیریت‌شده **Neon.tech** (یا **Supabase**).
-* **توجیه هزینه‌ها و محدودیت‌های پلن رایگان:** استفاده از پلن‌های رایگان (Free Tier) برای پروژه دانشگاهی هزینه زیرساخت را به صفر می‌رساند. محدودیت اصلی در پلن رایگان Render، به خواب رفتن سرور (Cold Start / Spin down) پس از ۱۵ دقیقه عدم فعالیت است که باعث می‌شود اولین درخواست پس از بیدار شدن حدود ۳۰ ثانیه زمان ببرد؛ این موضوع با فراخوانی مسیر سلامت (`/api/health`) پیش از شروع دمو مدیریت می‌شود.
+محصول نهایی به صورت آنلاین و تحت پروتکل امن **HTTPS** روی پلتفرم ابری ایرانی **رانفلر (Runflare)** و دامنه اختصاصی پروژه مستقر می‌شود تا بدون محدودیت تحریم/فیلترینگ و با شبکه داخلی امن در دسترس کاربران باشد:
+* **پایگاه داده (PostgreSQL):** سرویس مدیریت‌شده **PostgreSQL روی Runflare** با ارتباط در شبکه داخلی (بدون نیاز به باز کردن پورت عمومی دیتابیس).
+* **بک‌اند (FastAPI + Docker):** سرویس ابری Docker روی **Runflare** با فایل آماده `backend/Dockerfile` که هنگام اجرا ابتدا مایگریشن‌های `alembic upgrade head` را اعمال کرده و سپس `uvicorn` را روی `0.0.0.0:$PORT` با `--proxy-headers` بالا می‌آورد.
+* **فرانت‌اند (Next.js Standalone + Docker):** سرویس ابری Docker (یا Node.js) روی **Runflare** با فایل آماده `frontend/Dockerfile` و خروجی بهینه `output: "standalone"`. تمامی درخواست‌های `/api/*` از طریق Route Handler پویا در `frontend/app/api/[...path]/route.ts` در **زمان اجرا (Runtime)** به شبکه داخلی بک‌اند (`BACKEND_INTERNAL_URL`) پروکسی می‌شوند تا کوکی‌های امن **`HttpOnly; SameSite=Lax`** تحت HTTPS بدون مشکل Cross-Site کار کنند.
+* **توجیه هزینه‌ها و محدودیت‌ها:** استفاده از پلن اقتصادی/ساعتی Runflare برای پروژه دانشگاهی و MVP اولیه هزینه‌ای بسیار پایین دارد و چالش تحریم، Cold Start سی‌ثانیه‌ای سرویس‌های رایگان خارجی و اتصال به دامنه `.ir` را کاملاً برطرف می‌کند.
 
-### گام‌های استقرار آنلاین (Deployment Steps)
-1. **پایگاه داده:** یک دیتابیس PostgreSQL ایجاد کرده و رشته اتصال آن را در متغیر `DATABASE_URL` قرار دهید.
-2. **بک‌اند (FastAPI):** بر اساس فایل `backend/.env.example` متغیرهای `DATABASE_URL`، `SECRET_KEY` و `CORS_ORIGINS` (شامل آدرس HTTPS فرانت‌اند) را تنظیم کنید، سپس دستور `alembic upgrade head` و در ادامه `uvicorn app.main:app --host 0.0.0.0 --port $PORT` را اجرا نمایید.
-3. **فرانت‌اند (Next.js):** بر اساس `frontend/.env.example` متغیر `NEXT_PUBLIC_API_URL` را برابر آدرس HTTPS بک‌اند تنظیم کرده و روی Vercel بیلد و منتشر کنید.
+### گام‌های استقرار آنلاین روی رانفلر (Runflare Deployment Steps)
+1. **پایگاه داده (PostgreSQL):** در پنل Runflare یک دیتابیس PostgreSQL بسازید و رشته اتصال داخلی آن (`DATABASE_URL` یا `DATABASE_HOST/PORT/NAME/USER/PASSWORD`) را یادداشت کنید.
+2. **بک‌اند (`backend`):** یک سرویس Docker جدید روی Runflare (پورت داخلی `8000`) از پوشه `backend` بسازید و متغیرهای `ENVIRONMENT=production`، `DATABASE_URL`، `SECRET_KEY` (حداقل ۳۲ کاراکتر تصادفی)، `CORS_ORIGINS` (آدرس HTTPS دامنه فرانت‌اند)، `ADMIN_EMAILS` و در صورت تمایل `SMTP_*` را بر اساس `backend/.env.example` ست کنید. سلامت سرویس و دیتابیس روی `/api/health` تایید می‌شود.
+3. **فرانت‌اند (`frontend`):** یک سرویس Docker جدید روی Runflare (پورت داخلی `3000`) از پوشه `frontend` بسازید، متغیر `BACKEND_INTERNAL_URL` را برابر آدرس داخلی سرویس بک‌اند (مثلاً `http://<backend-service-name>:8000`) قرار دهید و دامنه اختصاصی خود را با **SSL (HTTPS) رایگان Runflare** متصل کنید.
 
 ---
 
@@ -333,8 +389,8 @@ npm run dev
 * رابط کاربری در آدرس `http://localhost:3000` در دسترس خواهد بود.
 
 ### نحوه تست و اعتبارسنجی (Testing & Validation)
-* **تست‌های خودکار بک‌اند (`pytest` — ۱۴ تست جامع):** با دستور `.\.venv\Scripts\python.exe -m pytest -v tests` در پوشه `backend` اجرا می‌شوند و سناریوهای سلامت سرویس، احراز هویت، تغییر رمز عبور، آواتار، ثبت شماره کارت بانکی و عدم افشای آن در پروفایل عمومی، عدم دسترسی (`401`/`403`) توسط کاربر ثالث، جلوگیری از ایمیل/اسلاگ تکراری، جستجوی متخصصان، مدیریت خدمات، تداخل زمانی، جلوگیری از ثبت/رزرو اسلات منقضی‌شده و ساخت دسته‌ای اسلات‌ها (`slots/bulk`)، جلوگیری از رزرو هم‌زمان (`409 Conflict`) و رزرو از خود (`400`)، پرداخت کارت‌به‌کارت امانی (`PAID_HELD`، کد پیگیری و جلوگیری از کد تکراری)، لینک جلسه آنلاین، لغو دو مرحله‌ای همراه با جریمه پلکانی (`۱۰٪` / `۵۰٪` / `۰٪`) و وضعیت `REFUND_PENDING`، منع لغو نوبت گذشته، حذف تاریخچه، اعلان‌ها و ثبت امتیاز/نظر را پوشش می‌دهند.
-* **تست و بررسی فرانت‌اند:** بررسی کامل تایپ‌ها (`npx tsc --noEmit`) و بیلد تولیدی کامل (`npm run build`) در پوشه `frontend` بدون خطا انجام می‌شود.
+* **تست‌های خودکار بک‌اند (`pytest` — ۲۰ تست جامع شامل تست همزمانی چندتردی):** با دستور `.\.venv\Scripts\python.exe -m pytest -v tests` در پوشه `backend` اجرا می‌شوند و کل سناریوهای سلامت دیتابیس (`/api/health`)، احراز هویت `HttpOnly Cookie` و چرخش `Refresh Token`، خروج واقعی سروری (`token_version++`)، کد یک‌بارمصرف `Email OTP` (تایید ایمیل، ورود بدون رمز و بازیابی رمز)، `Rate Limiting (429)`، مسدودسازی XSS روی آواتار `SVG` و قدرت رمز عبور، تست همزمانی واقعی ۵ ترد موازی روی PostgreSQL (`1×201` و `4×409`)، مهلت ۱۵ دقیقه‌ای پرداخت (`Lazy Expiration / expires_at`) و `Price Snapshot`، جابه‌جایی نوبت (`Reschedule`)، ثبت اتمام جلسه (`COMPLETED`)، خروجی تقویم `.ics`، محرمانگی شماره کارت عودت، حفاظت از تاریخچه سرویس، و کنترل دسترسی `RBAC` کنسول `/admin` (`PAID_HELD → RELEASED` و `REFUND_PENDING → REFUNDED` + `AuditLog`) را پوشش می‌دهند.
+* **تست و بررسی فرانت‌اند:** بررسی کامل تایپ‌ها (`npx tsc --noEmit`) و بیلد تولیدی کامل (`npm run build` — ۱۱ صفحه شامل `/admin`، `/not-found` و `Error Boundary`) در پوشه `frontend` بدون خطا انجام می‌شود.
 * **تست تعاملی APIها (Swagger UI):** در آدرس `http://127.0.0.1:8001/docs` تمامی مسیرها به‌صورت زنده قابل بررسی هستند.
 
 ---
@@ -349,11 +405,10 @@ npm run dev
 
 > *تمامی اعضای تیم در تحلیل نیازمندی‌ها، نگارش داستان‌های کاربر (MoSCoW)، طراحی دیاگرام‌های معماری و UML، یکپارچه‌سازی لایه‌ها و تست سرتاسری (E2E) سیستم مشارکت فعال و مشترک دارند.*
 
-### 📌 وضعیت فعلی و برنامه فاز پایانی (ارائه دوم و سوم)
-* **تکمیل‌شده برای ارائه دوم:**
-  - پیاده‌سازی کامل احراز هویت JWT، مجوزهای دسترسی بک‌اند، تغییر رمز عبور، آواتار، پروفایل تخصصی و جستجوی متخصصان (`/book`) همراه با شمارنده وقت‌های آزاد.
-  - یکپارچه‌سازی کامل فرانت‌اند Next.js و بک‌اند FastAPI روی PostgreSQL و Alembic (خدمات، اسلات‌های متصل به سرویس و ساخت دسته‌ای هفتگی `slots/bulk`، کنترل و پاکسازی اسلات‌های منقضی‌شده، تقویم شمسی، رزرو با کنترل هم‌زمانی، پرداخت کارت‌به‌کارت امانی `PAID_HELD` و کارت بانکی متخصص، لغو دو مرحله‌ای با جریمه پلکانی و وضعیت `REFUND_PENDING`، لیست مشتریان، لینک جلسه آنلاین، اعلان‌ها، ثبت امتیاز/نظر و محاسبه کارمزد ۵٪ و درآمد خالص ۹۵٪).
-  - سوئیت تست خودکار بک‌اند (`pytest` — ۱۴ تست پاس‌شده) و بیلد تولیدی فرانت‌اند (`tsc` و `next build`).
-* **کارهای باقی‌مانده برای ارائه سوم (نهایی):**
-  - استقرار آنلاین روی HTTPS (فرانت‌اند روی Vercel، بک‌اند روی Render و دیتابیس روی Neon/Supabase) و ثبت لینک نسخه زنده در ابتدای همین فایل.
-  - بازبینی نهایی مستندات و آمادگی تیم برای دفاع مهندسی نهایی.
+### 📌 وضعیت فعلی و برنامه فاز پایانی (ارائه سوم — نسخه تولیدی کامل)
+* **تکمیل‌شده در فاز ۳ (آماده استقرار HTTPS):**
+  - **IAM و امنیت پروداکشن:** مهاجرت کامل نشست‌ها از `localStorage` به **`HttpOnly Cookie` + چرخش `Refresh Token`** (از طریق Proxy هم‌دامنه Next.js)، خروج واقعی در سرور (`POST /auth/logout` و `logout-all` با ابطال فوری توکن از طریق `token_version`)، **کد یک‌بارمصرف `Email OTP`** (تایید ایمیل، ورود بدون رمز عبور و بازیابی رمز عبور)، نقش‌های **`RBAC` (`user`/`admin`)**، `Rate Limiting (429)`، هدرهای امنیتی HTTP، بررسی قدرت رمز عبور و مسدودسازی `SVG XSS`.
+  - **چرخه کامل مالی، زمان‌بندی و عملیات:** مهلت ۱۵ دقیقه‌ای پرداخت (`expires_at` با Lazy Expiration و شمارشگر زنده)، تثبیت قیمت لحظه رزرو (`price_snapshot`)، دکمه **ثبت انجام جلسه (`COMPLETED`)**، **جابه‌جایی زمان نوبت (`Reschedule`)** با قفل بدون Deadlock و سقف ضدسوءاستفاده، **خروجی تقویم `.ics` و Google Calendar**، توقف موقت خدمت (`is_active`) با حفاظت از تاریخچه، تاریخچه CRM مشتریان، اعلان‌های کلیکی، مرتب‌سازی دایرکتوری بر اساس امتیاز و **کنسول مدیریت و تسویه امانی `/admin`** (`PAID_HELD → RELEASED` و `REFUND_PENDING → REFUNDED` + لاگ ممیزی `AuditLog`).
+  - **تضمین کیفیت و آماده دیپلوی:** ۲۰ تست خودکار پاس‌شده (شامل تست همزمانی واقعی ۵ ترد موازی روی PostgreSQL)، بیلد تمیز فرانت (`11/11` صفحه + صفحات اختصاصی `404` و `Error Boundary` + خروجی `standalone` و پروکسی Runtime `/api/[...path]`)، فایل‌های استقرار `backend/Dockerfile` و `frontend/Dockerfile` آماده برای **Runflare** و پینگ واقعی دیتابیس در `/api/health`.
+* **گام نهایی برای ارائه سوم (۵–۶ بهمن ۱۴۰۵):**
+  - استقرار روی **Runflare** (دیتابیس PostgreSQL + بک‌اند Docker + فرانت‌اند Docker)، اتصال دامنه اختصاصی با **HTTPS**، تنظیم SMTP واقعی برای تحویل آنی ایمیل‌های OTP و ثبت لینک نسخه زنده در ابتدای همین فایل.

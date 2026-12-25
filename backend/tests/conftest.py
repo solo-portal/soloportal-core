@@ -2,9 +2,18 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.rate_limit import rate_limiter
 from app.db.session import SessionLocal
 from app.main import app
+from app.models.auth_security import AuditLog, OTPCode
 from app.models.user import User
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limiter():
+    rate_limiter.reset()
+    yield
+    rate_limiter.reset()
 
 
 @pytest.fixture(scope="module")
@@ -47,12 +56,14 @@ def two_users(client: TestClient):
     assert r2.status_code == 201, r2.text
     client_data = r2.json()
 
+    # استفاده از کلاینت‌های مجزا یا هدر Bearer بدون آلوده کردن کوکی بین تست‌ها
     tok1 = client.post(
         "/api/v1/auth/login", json={"email": host_email, "password": password}
     ).json()["access_token"]
     tok2 = client.post(
         "/api/v1/auth/login", json={"email": client_email, "password": password}
     ).json()["access_token"]
+    client.cookies.clear()
 
     host_headers = {"Authorization": f"Bearer {tok1}"}
     client_headers = {"Authorization": f"Bearer {tok2}"}
@@ -65,13 +76,19 @@ def two_users(client: TestClient):
         "password": password,
     }
 
-    # پاکسازی کامل کاربران موقت از دیتابیس پس از تست
+    # پاکسازی کامل کاربران موقت، کدهای OTP و لاگ‌های تست از دیتابیس
+    client.cookies.clear()
     db = SessionLocal()
     try:
+        user_ids: list[int] = []
         for email in (host_email, client_email):
             u = db.query(User).filter(User.email == email).first()
             if u:
+                user_ids.append(u.id)
                 db.delete(u)
+            db.query(OTPCode).filter(OTPCode.email == email).delete()
+        if user_ids:
+            db.query(AuditLog).filter(AuditLog.actor_id.in_(user_ids)).delete()
         db.commit()
     finally:
         db.close()

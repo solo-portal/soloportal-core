@@ -1,16 +1,17 @@
 from datetime import datetime, timezone
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
-from app.core.deps import get_current_user
+from app.core.deps import get_client_ip, get_current_user
 from app.crud.booking import (
     cancel_booking,
     create_booking,
     delete_cancelled_booking,
     get_host_bookings,
     get_user_bookings,
+    release_expired_pending_bookings,
     request_cancel_booking,
     withdraw_cancel_request,
 )
@@ -18,14 +19,18 @@ from app.crud.time_slot import ensure_utc
 from app.db.session import get_db
 from app.models.booking import Booking
 from app.models.review import Review
+from app.models.time_slot import TimeSlot
 from app.models.user import User
 from app.schemas.booking import (
+    BookingCancelRequest,
     BookingCreate,
     BookingMeetingLinkUpdate,
     BookingPaymentRequest,
     BookingRead,
+    BookingRescheduleRequest,
 )
 from app.schemas.review import ReviewCreate, ReviewRead
+from app.services.audit import log_audit_event
 from app.services.notifications import create_notification, send_email_safe
 
 router = APIRouter(prefix="/bookings", tags=["bookings"])
@@ -150,8 +155,14 @@ def list_host_bookings(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """لیست تمام رزروهایی که مشتریان برای جلسات این فریلنسر ثبت کرده‌اند."""
-    return get_host_bookings(db, host_user_id=current_user.id)
+    """لیست تمام رزروهایی که مشتریان برای جلسات این فریلنسر ثبت کرده‌اند (بدون افشای شماره کارت عودت مراجع)."""
+    rows = get_host_bookings(db, host_user_id=current_user.id)
+    results: list[BookingRead] = []
+    for b in rows:
+        item = BookingRead.model_validate(b)
+        item.client_refund_card = None  # شماره کارت عودت مراجع فقط برای خود مراجع و ادمین قابل مشاهده است
+        results.append(item)
+    return results
 
 
 @router.get("/host/stats")
@@ -159,16 +170,39 @@ def get_host_dashboard_stats(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """آمار تجمیعی داشبورد فریلنسر (مجموع رزروها، جلسات پیش‌رو، درآمد کل و مراجعان یکتا)."""
+    """آمار تجمیعی داشبورد فریلنسر (مجموع رزروها، جلسات پیش‌رو/انجام‌شده، درآمد امانی و آزادشده)."""
     bookings = get_host_bookings(db, host_user_id=current_user.id, include_hidden=True)
     now = datetime.now(timezone.utc)
-    active_statuses = ("CONFIRMED", "CANCEL_PENDING_HOST", "CANCEL_PENDING_CLIENT")
+    active_statuses = ("CONFIRMED", "COMPLETED", "CANCEL_PENDING_HOST", "CANCEL_PENDING_CLIENT")
     confirmed = [b for b in bookings if b.status in active_statuses]
-    upcoming = [b for b in confirmed if b.slot and ensure_utc(b.slot.start_time) >= now]
+    upcoming = [
+        b
+        for b in confirmed
+        if b.status != "COMPLETED" and b.slot and ensure_utc(b.slot.start_time) >= now
+    ]
+    completed_count = sum(1 for b in bookings if b.status == "COMPLETED")
     total_revenue = sum(
         b.amount_paid
         for b in confirmed
         if (b.payment_status or "").upper() in ("PAID", "PAID_HELD", "RELEASED")
+    )
+    held_revenue = sum(
+        b.amount_paid
+        for b in confirmed
+        if (b.payment_status or "").upper() == "PAID_HELD"
+    )
+    released_revenue = sum(
+        b.amount_paid
+        for b in confirmed
+        if (b.payment_status or "").upper() == "RELEASED"
+    )
+    penalty_income = sum(
+        b.penalty_amount
+        for b in bookings
+        if b.status == "CANCELLED" and b.penalty_amount > 0
+    )
+    pending_refunds_count = sum(
+        1 for b in bookings if (b.payment_status or "").upper() == "REFUND_PENDING"
     )
     platform_fee = round(total_revenue * 0.05)
     net_revenue = total_revenue - platform_fee
@@ -176,7 +210,12 @@ def get_host_dashboard_stats(
     return {
         "total_bookings": len(confirmed),
         "upcoming_bookings": len(upcoming),
+        "completed_bookings": completed_count,
         "total_revenue": total_revenue,
+        "held_revenue": held_revenue,
+        "released_revenue": released_revenue,
+        "penalty_income": penalty_income,
+        "pending_refunds_count": pending_refunds_count,
         "platform_fee": platform_fee,
         "net_revenue": net_revenue,
         "active_clients": unique_clients,
@@ -186,11 +225,13 @@ def get_host_dashboard_stats(
 @router.delete("/{booking_id}", status_code=status.HTTP_200_OK)
 def delete_booking(
     booking_id: int,
+    request: Request,
     background_tasks: BackgroundTasks,
+    payload: BookingCancelRequest | None = Body(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """لغو رزرو توسط مشتری ثبت‌کننده یا فریلنسر صاحب بازه زمانی."""
+    """لغو رزرو توسط مشتری ثبت‌کننده یا فریلنسر صاحب بازه زمانی همراه با جریمه پلکانی و ثبت علت/کارت عودت."""
     booking = _get_booking_for_update(db, booking_id)
     if not booking:
         raise HTTPException(
@@ -212,6 +253,12 @@ def delete_booking(
             detail="Booking is already cancelled.",
         )
 
+    if booking.status == "COMPLETED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="امکان لغو نوبت انجام‌شده وجود ندارد.",
+        )
+
     if booking.status in ("CANCEL_PENDING_HOST", "CANCEL_PENDING_CLIENT"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -228,9 +275,29 @@ def delete_booking(
     penalty_amount, refund_amount = _calculate_cancellation_financials(booking, requested_by)
     booking.penalty_amount = penalty_amount
     booking.refund_amount = refund_amount
+    if payload:
+        if payload.reason and payload.reason.strip():
+            booking.cancel_reason = payload.reason.strip()
+        if payload.refund_card:
+            booking.client_refund_card = payload.refund_card
     if (booking.payment_status or "").upper() in ("PAID", "PAID_HELD") and booking.amount_paid > 0:
         booking.payment_status = "REFUND_PENDING"
     cancelled = cancel_booking(db, booking)
+
+    log_audit_event(
+        db,
+        actor_id=current_user.id,
+        action="booking.cancelled",
+        entity_type="booking",
+        entity_id=cancelled.id,
+        details={
+            "requested_by": requested_by,
+            "penalty_amount": cancelled.penalty_amount,
+            "refund_amount": cancelled.refund_amount,
+            "reason": cancelled.cancel_reason,
+        },
+        ip_address=get_client_ip(request),
+    )
 
     target_user_id = (
         booking.slot.user_id if (requested_by == "client" and booking.slot) else booking.client_id
@@ -433,10 +500,10 @@ def remove_cancelled_booking_from_history(
     is_past_booking = bool(
         booking.slot and ensure_utc(booking.slot.start_time) <= datetime.now(timezone.utc)
     )
-    if booking.status != "CANCELLED" and not is_past_booking:
+    if booking.status not in ("CANCELLED", "COMPLETED") and not is_past_booking:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="فقط رزروهای لغوشده یا تاریخ‌گذشته قابل حذف از تاریخچه هستند.",
+            detail="فقط رزروهای لغوشده، انجام‌شده یا تاریخ‌گذشته قابل حذف از تاریخچه هستند.",
         )
 
     if is_host:
@@ -511,7 +578,16 @@ def pay_booking_sandbox(
             detail="Booking is already paid or free.",
         )
 
-    if booking.slot and ensure_utc(booking.slot.start_time) <= datetime.now(timezone.utc):
+    now = datetime.now(timezone.utc)
+    if booking.expires_at is not None and ensure_utc(booking.expires_at) <= now:
+        booking.payment_status = "EXPIRED"
+        cancel_booking(db, booking)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="مهلت ۱۵ دقیقه‌ای پرداخت این رزرو به پایان رسیده و بازه زمانی آزاد شده است.",
+        )
+
+    if booking.slot and ensure_utc(booking.slot.start_time) <= now:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="این بازه زمانی منقضی شده و دیگر قابل پرداخت نیست.",
@@ -534,9 +610,15 @@ def pay_booking_sandbox(
                 detail="این کد پیگیری بانکی قبلاً برای رزرو دیگری ثبت شده است.",
             )
 
-    price = booking.slot.service.price if booking.slot and booking.slot.service else 0
+    # استفاده از Price Snapshot ثبت‌شده در لحظه رزرو تا تغییر بعدی قیمت خدمت روی نوبت معلق اثر نگذارد
+    price = (
+        booking.price_snapshot
+        if booking.price_snapshot and booking.price_snapshot > 0
+        else (booking.slot.service.price if booking.slot and booking.slot.service else 0)
+    )
     booking.payment_status = "PAID_HELD"
     booking.amount_paid = price
+    booking.expires_at = None
     booking.tracking_code = tracking_code
     booking.payment_method = payment_method
     if not booking.meeting_link and booking.slot and booking.slot.service and booking.slot.service.meeting_link:
@@ -630,7 +712,7 @@ def submit_booking_review(
             detail="Only the booking client can submit a review.",
         )
 
-    if booking.status != "CONFIRMED":
+    if booking.status not in ("CONFIRMED", "COMPLETED"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot review a cancelled booking.",
@@ -698,3 +780,289 @@ def submit_booking_review(
         "comment": review.comment,
         "created_at": review.created_at,
     }
+
+
+@router.post("/{booking_id}/complete", response_model=BookingRead)
+def mark_booking_completed(
+    booking_id: int,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """ثبت پایان موفقیت‌آمیز جلسه توسط متخصص میزبان پس از شروع زمان جلسه."""
+    booking = _get_booking_for_update(db, booking_id)
+    if not booking:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found.")
+
+    is_host = booking.slot is not None and booking.slot.user_id == current_user.id
+    if not is_host:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="فقط متخصص میزبان می‌تواند وضعیت جلسه را انجام‌شده ثبت کند.",
+        )
+    if booking.status == "COMPLETED":
+        return booking
+    if booking.status != "CONFIRMED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="فقط نوبت‌های تاییدشده قابل ثبت به عنوان انجام‌شده هستند.",
+        )
+    if (booking.payment_status or "").upper() == "PENDING":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="نوبت در انتظار پرداخت را نمی‌توان به عنوان انجام‌شده ثبت کرد.",
+        )
+    now = datetime.now(timezone.utc)
+    if booking.slot and ensure_utc(booking.slot.start_time) > now:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="ثبت انجام جلسه تنها پس از فرا رسیدن زمان شروع جلسه ممکن است.",
+        )
+
+    booking.status = "COMPLETED"
+    booking.completed_at = now
+    db.add(booking)
+    db.commit()
+    db.refresh(booking)
+
+    service_title = booking.slot.service.title if booking.slot and booking.slot.service else "جلسه مشاوره"
+    if booking.client_id:
+        create_notification(
+            db,
+            user_id=booking.client_id,
+            title="جلسه با موفقیت برگزار شد",
+            message=f"جلسه «{service_title}» (SP-{booking.id}) توسط متخصص انجام‌شده ثبت شد. خوشحال می‌شویم امتیاز و نظر خود را ثبت کنید.",
+            notif_type="session_completed",
+            booking_id=booking.id,
+        )
+    if booking.client_email:
+        background_tasks.add_task(
+            send_email_safe,
+            booking.client_email,
+            f"تکمیل جلسه (SP-{booking.id})",
+            f"سلام {booking.client_name}،\nجلسه «{service_title}» شما به عنوان انجام‌شده ثبت شد. می‌توانید در داشبورد خود امتیاز و نظر ثبت کنید.",
+        )
+    log_audit_event(
+        db,
+        actor_id=current_user.id,
+        action="booking.completed",
+        entity_type="booking",
+        entity_id=booking.id,
+        ip_address=get_client_ip(request),
+    )
+    return booking
+
+
+@router.post("/{booking_id}/reschedule", response_model=BookingRead)
+def reschedule_booking(
+    booking_id: int,
+    payload: BookingRescheduleRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """جابه‌جایی زمان نوبت آینده به یک بازه زمانی آزاد دیگر از همان خدمت بدون نیاز به لغو و پرداخت مجدد."""
+    release_expired_pending_bookings(db, slot_id=payload.new_slot_id)
+    release_expired_pending_bookings(db, client_id=current_user.id)
+
+    booking = _get_booking_for_update(db, booking_id)
+    if not booking:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found.")
+
+    is_client = booking.client_id == current_user.id
+    is_host = booking.slot is not None and booking.slot.user_id == current_user.id
+    if not (is_client or is_host):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="شما مجوز جابه‌جایی این نوبت را ندارید.",
+        )
+
+    if booking.status != "CONFIRMED":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="فقط نوبت‌های تاییدشده قابل جابه‌جایی هستند.",
+        )
+
+    if (booking.rescheduled_count or 0) >= 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="حداکثر سقف مجاز جابه‌جایی زمان برای هر نوبت (۲ مرتبه) تکمیل شده است.",
+        )
+
+    now = datetime.now(timezone.utc)
+    if booking.slot and ensure_utc(booking.slot.start_time) <= now:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="زمان این نوبت گذشته است و امکان جابه‌جایی آن وجود ندارد.",
+        )
+
+    if payload.new_slot_id == booking.slot_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="بازه جدید نمی‌تواند با بازه فعلی یکسان باشد.",
+        )
+
+    # قفل مرتب‌شده دو اسلات (به ترتیب شناسه) برای جلوگیری از Deadlock
+    slot_ids_ordered = sorted([booking.slot_id, payload.new_slot_id])
+    locked_slots = {
+        s.id: s
+        for s in db.scalars(
+            select(TimeSlot).where(TimeSlot.id.in_(slot_ids_ordered)).with_for_update()
+        ).all()
+    }
+    old_slot = locked_slots.get(booking.slot_id)
+    new_slot = locked_slots.get(payload.new_slot_id)
+
+    if not old_slot or not new_slot:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Time slot not found.")
+    if new_slot.is_booked:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="بازه زمانی جدید هم‌اکنون رزرو شده است.",
+        )
+    if new_slot.user_id != old_slot.user_id or new_slot.service_id != booking.service_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="بازه جدید باید متعلق به همان متخصص و همان خدمت باشد.",
+        )
+    if ensure_utc(new_slot.start_time) <= now:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="بازه جدید منقضی شده و قابل انتخاب نیست.",
+        )
+
+    old_slot.is_booked = False
+    new_slot.is_booked = True
+    booking.slot_id = new_slot.id
+    booking.rescheduled_count = int(booking.rescheduled_count or 0) + 1
+    db.add_all([old_slot, new_slot, booking])
+    db.commit()
+
+    refreshed = db.scalar(
+        select(Booking)
+        .options(
+            joinedload(Booking.slot).joinedload(TimeSlot.service),
+            joinedload(Booking.slot).joinedload(TimeSlot.user),
+            joinedload(Booking.client),
+            joinedload(Booking.review),
+        )
+        .where(Booking.id == booking.id)
+    )
+    assert refreshed is not None
+
+    actor_label = "مراجع" if is_client else "متخصص"
+    other_user_id = new_slot.user_id if is_client else booking.client_id
+    other_email = (
+        refreshed.slot.user.email
+        if (is_client and refreshed.slot and refreshed.slot.user)
+        else refreshed.client_email
+    )
+    if other_user_id:
+        create_notification(
+            db,
+            user_id=other_user_id,
+            title="زمان نوبت جابه‌جا شد",
+            message=f"زمان نوبت SP-{booking.id} توسط {actor_label} به بازه جدید تغییر یافت.",
+            notif_type="booking_rescheduled",
+            booking_id=booking.id,
+        )
+    if other_email:
+        background_tasks.add_task(
+            send_email_safe,
+            other_email,
+            f"تغییر زمان نوبت (SP-{booking.id})",
+            f"زمان نوبت SP-{booking.id} توسط {actor_label} جابه‌جا شد. لطفاً زمان جدید را در داشبورد خود مشاهده کنید.",
+        )
+
+    log_audit_event(
+        db,
+        actor_id=current_user.id,
+        action="booking.rescheduled",
+        entity_type="booking",
+        entity_id=booking.id,
+        details={"old_slot_id": old_slot.id, "new_slot_id": new_slot.id, "by": actor_label},
+        ip_address=get_client_ip(request),
+    )
+    return refreshed
+
+
+def _escape_ics_text(text: str) -> str:
+    return (
+        text.replace("\\", "\\\\")
+        .replace(";", "\\;")
+        .replace(",", "\\,")
+        .replace("\r\n", "\\n")
+        .replace("\n", "\\n")
+    )
+
+
+@router.get("/{booking_id}/calendar.ics")
+def download_booking_ics(
+    booking_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """خروجی استاندارد تقویم (RFC 5545 .ics) جهت افزودن به Google Calendar / Apple Calendar / Outlook."""
+    booking = db.scalar(
+        select(Booking)
+        .options(
+            joinedload(Booking.slot).joinedload(TimeSlot.service),
+            joinedload(Booking.slot).joinedload(TimeSlot.user),
+        )
+        .where(Booking.id == booking_id)
+    )
+    if not booking or not booking.slot:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found.")
+
+    is_client = booking.client_id == current_user.id
+    is_host = booking.slot.user_id == current_user.id
+    if not (is_client or is_host):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="دسترسی به فایل تقویم این نوبت فقط برای متخصص و مراجع مجاز است.",
+        )
+
+    dt_start = ensure_utc(booking.slot.start_time).strftime("%Y%m%dT%H%M%SZ")
+    dt_end = ensure_utc(booking.slot.end_time).strftime("%Y%m%dT%H%M%SZ")
+    dt_stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    service_title = booking.slot.service.title if booking.slot.service else "جلسه مشاوره"
+    host_name = booking.slot.user.full_name if booking.slot.user else "متخصص"
+    summary = _escape_ics_text(f"{service_title} — {host_name} (SP-{booking.id})")
+    desc_parts = [f"کد رزرو: SP-{booking.id}", f"متخصص: {host_name}", f"مراجع: {booking.client_name}"]
+    if booking.meeting_link:
+        desc_parts.append(f"لینک جلسه آنلاین: {booking.meeting_link}")
+    if booking.notes:
+        desc_parts.append(f"توضیحات: {booking.notes}")
+    description = _escape_ics_text("\n".join(desc_parts))
+    location = _escape_ics_text(booking.meeting_link or "آنلاین - سولوپورتال")
+
+    ics_content = "\r\n".join(
+        [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            "PRODID:-//SoloPortal Lite//Booking Calendar//FA",
+            "CALSCALE:GREGORIAN",
+            "METHOD:PUBLISH",
+            "BEGIN:VEVENT",
+            f"UID:booking-{booking.id}@soloportal.ir",
+            f"DTSTAMP:{dt_stamp}",
+            f"DTSTART:{dt_start}",
+            f"DTEND:{dt_end}",
+            f"SUMMARY:{summary}",
+            f"DESCRIPTION:{description}",
+            f"LOCATION:{location}",
+            "STATUS:CONFIRMED",
+            "END:VEVENT",
+            "END:VCALENDAR",
+            "",
+        ]
+    )
+    return Response(
+        content=ics_content.encode("utf-8"),
+        media_type="text/calendar; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="soloportal-SP-{booking.id}.ics"'
+        },
+    )
