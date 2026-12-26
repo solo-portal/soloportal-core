@@ -6,6 +6,8 @@ from app.models.service import Service
 from app.models.time_slot import TimeSlot
 from app.schemas.time_slot import TimeSlotBulkCreate, TimeSlotCreate
 
+MAX_BULK_SLOTS_PER_REQUEST = 250
+
 
 def ensure_utc(dt: datetime) -> datetime:
     """تضمین می‌کند شیء datetime دارای منطقه زمانی UTC باشد."""
@@ -117,6 +119,8 @@ def create_bulk_time_slots(
                 elif overlaps:
                     skipped_overlap_count += 1
                 else:
+                    if len(created_slots) >= MAX_BULK_SLOTS_PER_REQUEST:
+                        raise ValueError("BULK_SLOT_LIMIT_EXCEEDED")
                     slot = TimeSlot(
                         user_id=user_id,
                         service_id=bulk_in.service_id,

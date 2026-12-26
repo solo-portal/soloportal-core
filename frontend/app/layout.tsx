@@ -9,8 +9,8 @@ const vazirmatn = Vazirmatn({
 });
 
 export const metadata: Metadata = {
-  title: "SoloPortal Lite | پرتال رزرو و پرداخت فریلنسرها",
-  description: "سامانه یکپارچه رزرو وقت و تسویه مالی متخصصان مستقل",
+  title: "سولوپورتال | سامانه رزرو آنلاین و تسویه امن متخصصان",
+  description: "پلتفرم هوشمند زمان‌بندی، رزرو وقت مشاوره و پرداخت امن با حساب واسط برای متخصصان مستقل",
 };
 
 export default function RootLayout({

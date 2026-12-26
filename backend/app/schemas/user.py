@@ -1,14 +1,58 @@
 from datetime import datetime
 import re
+from urllib.parse import urlparse
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from app.core.email_guard import validate_real_email_domain
 from app.core.security import validate_password_strength
 
-SLUG_PATTERN = re.compile(r"^[a-z0-9-]+$")
+SLUG_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 PHONE_PATTERN = re.compile(r"^09\d{9}$")
 BANK_CARD_PATTERN = re.compile(r"^\d{16}$")
-SAFE_DATA_IMAGE_PATTERN = re.compile(r"^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$", re.IGNORECASE)
+SAFE_DATA_IMAGE_PATTERN = re.compile(
+    r"^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+\Z", re.IGNORECASE
+)
 _PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+RESERVED_SLUGS: frozenset[str] = frozenset(
+    {
+        "about",
+        "admin",
+        "api",
+        "auth",
+        "book",
+        "booking",
+        "bookings",
+        "contact",
+        "dashboard",
+        "docs",
+        "health",
+        "help",
+        "home",
+        "login",
+        "logout",
+        "mail",
+        "me",
+        "noreply",
+        "notifications",
+        "privacy",
+        "profile",
+        "prototype",
+        "public",
+        "register",
+        "root",
+        "settings",
+        "signin",
+        "signup",
+        "static",
+        "support",
+        "system",
+        "terms",
+        "timeeno",
+        "users",
+        "www",
+    }
+)
 
 
 def _validate_slug_value(v: str | None) -> str | None:
@@ -16,7 +60,13 @@ def _validate_slug_value(v: str | None) -> str | None:
         return None
     normalized = v.lower().strip()
     if len(normalized) < 2 or not SLUG_PATTERN.match(normalized):
-        raise ValueError("Slug must contain only lowercase English letters, numbers, and hyphens.")
+        raise ValueError(
+            "شناسه صفحه اختصاصی باید حداقل ۲ کاراکتر و فقط شامل حروف کوچک انگلیسی، عدد و خط تیره (-) باشد."
+        )
+    if normalized in RESERVED_SLUGS:
+        raise ValueError(
+            "این شناسه صفحه جزو نشانی‌های رزروشده سامانه است. لطفاً نام دیگری انتخاب کنید."
+        )
     return normalized
 
 
@@ -54,14 +104,20 @@ def _validate_avatar_url(v: str | None) -> str | None:
     cleaned = v.strip()
     if not cleaned:
         return None
-    if len(cleaned) > 2_500_000:
-        raise ValueError("حجم تصویر پروفایل بیش از حد مجاز است.")
-    if cleaned.startswith("https://") or cleaned.startswith("http://"):
-        return cleaned
-    # جلوگیری از Stored XSS از طریق SVG در data URI
-    if SAFE_DATA_IMAGE_PATTERN.match(cleaned):
-        return cleaned
-    raise ValueError("فرمت آدرس تصویر پروفایل معتبر نیست (فقط PNG/JPG/WebP/GIF یا لینک HTTPS مجاز است).")
+    if len(cleaned) > 1_500_000:
+        raise ValueError("حجم تصویر پروفایل بیش از حد مجاز است (حداکثر حدود ۱ مگابایت).")
+    if cleaned.lower().startswith(("https://", "http://")):
+        if any(ch in cleaned for ch in ('"', "'", "<", ">", "\r", "\n", " ")):
+            raise ValueError("نشانی تصویر پروفایل معتبر نیست.")
+        parsed = urlparse(cleaned)
+        if parsed.scheme in ("http", "https") and parsed.netloc and "." in parsed.netloc:
+            return cleaned
+        raise ValueError("نشانی تصویر پروفایل معتبر نیست.")
+    # جلوگیری از ذخیره فایل SVG یا کد مخرب در data URI
+    compact = re.sub(r"\s+", "", cleaned)
+    if SAFE_DATA_IMAGE_PATTERN.match(compact):
+        return compact
+    raise ValueError("فرمت تصویر پروفایل معتبر نیست (فقط تصاویر JPG، PNG، WebP یا GIF مجاز است).")
 
 
 class UserBase(BaseModel):
@@ -93,6 +149,12 @@ class UserBase(BaseModel):
 
 class UserCreate(UserBase):
     password: str = Field(..., min_length=8, max_length=128)
+    verification_code: str | None = Field(default=None, max_length=12)
+
+    @field_validator("email")
+    @classmethod
+    def check_email_domain(cls, v: EmailStr) -> str:
+        return validate_real_email_domain(str(v))
 
     @field_validator("password")
     @classmethod

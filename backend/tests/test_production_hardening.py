@@ -1,0 +1,338 @@
+from datetime import datetime, timedelta, timezone
+import uuid
+from fastapi.testclient import TestClient
+
+from app.core.security import ACCESS_COOKIE_NAME, REFRESH_COOKIE_NAME
+from app.db.session import SessionLocal
+from app.main import app
+from app.models.auth_security import AuditLog, OTPCode
+from app.models.user import User
+
+
+def _cleanup_email(email: str) -> None:
+    db = SessionLocal()
+    try:
+        u = db.query(User).filter(User.email == email).first()
+        if u:
+            db.query(AuditLog).filter(AuditLog.actor_id == u.id).delete()
+            db.delete(u)
+        db.query(OTPCode).filter(OTPCode.email == email).delete()
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_two_step_verified_registration_and_anti_spam_guards():
+    uid = uuid.uuid4().hex[:8]
+    email = f"verified_{uid}@example.com"
+    slug = f"verified-{uid}"
+    password = "VerifiedPass123!"
+    c = TestClient(app)
+    try:
+        # ۱. مسدود شدن ایمیل‌های موقت (Disposable)
+        for bad_email in (f"spam_{uid}@mailinator.com", f"fake_{uid}@yopmail.com"):
+            r = c.post(
+                "/api/v1/auth/register/request-code",
+                json={
+                    "full_name": "کاربر اسپم",
+                    "email": bad_email,
+                    "slug": f"spam-{uid}",
+                    "password": password,
+                },
+            )
+            assert r.status_code == 422
+
+        # ۲. مسدود شدن شناسه‌های رزروشده سیستم
+        for reserved in ("admin", "login", "dashboard", "api"):
+            r = c.post(
+                "/api/v1/auth/register/request-code",
+                json={
+                    "full_name": "کاربر رزرو",
+                    "email": email,
+                    "slug": reserved,
+                    "password": password,
+                },
+            )
+            assert r.status_code == 422
+
+        # ۳. گام اول ثبت‌نام: ارسال کد بدون ایجاد حساب کاربری در دیتابیس
+        req = c.post(
+            "/api/v1/auth/register/request-code",
+            json={
+                "full_name": "کاربر واقعی تاییدشده",
+                "email": email,
+                "slug": slug,
+                "password": password,
+            },
+        )
+        assert req.status_code == 200
+        code = req.json().get("dev_otp_preview")
+        assert code and len(code) == 6
+
+        # تایید اینکه کاربر پیش از تایید کد در دیتابیس ساخته نشده است
+        with SessionLocal() as db:
+            assert db.query(User).filter(User.email == email).first() is None
+
+        # کد اشتباه -> 400 و همچنان حسابی ساخته نمی‌شود
+        bad_complete = c.post(
+            "/api/v1/auth/register/complete",
+            json={
+                "full_name": "کاربر واقعی تاییدشده",
+                "email": email,
+                "slug": slug,
+                "password": password,
+                "code": "000000" if code != "000000" else "999999",
+            },
+        )
+        assert bad_complete.status_code == 400
+
+        # ۴. گام دوم: تکمیل ثبت‌نام با کد صحیح -> ساخت حساب تاییدشده و صدور کوکی نشست
+        ok_complete = c.post(
+            "/api/v1/auth/register/complete",
+            json={
+                "full_name": "کاربر واقعی تاییدشده",
+                "email": email,
+                "slug": slug,
+                "password": password,
+                "code": code,
+            },
+        )
+        assert ok_complete.status_code == 201
+        body = ok_complete.json()
+        assert body["user"]["email"] == email
+        assert body["user"]["is_email_verified"] is True
+        set_cookies = ok_complete.headers.get_list("set-cookie")
+        assert any(ACCESS_COOKIE_NAME in h and "HttpOnly" in h for h in set_cookies)
+        assert any(REFRESH_COOKIE_NAME in h and "HttpOnly" in h for h in set_cookies)
+        assert c.get("/api/v1/auth/me").status_code == 200
+    finally:
+        c.cookies.clear()
+        _cleanup_email(email)
+
+
+def test_meeting_link_privacy_hoarding_overlap_and_tracking_replay(client, two_users):
+    slug = two_users["host"]["slug"]
+    host_h = two_users["host_headers"]
+    client_h = two_users["client_headers"]
+
+    # ساخت خدمت با لینک خصوصی جلسه
+    srv = client.post(
+        f"/api/v1/users/{slug}/services",
+        json={
+            "title": "جلسه محرمانه",
+            "duration_minutes": 30,
+            "price": 300_000,
+            "meeting_link": "https://meet.google.com/secret-room-123",
+        },
+        headers=host_h,
+    ).json()
+
+    now = datetime.now(timezone.utc)
+    slots = []
+    for day_offset in (3, 4, 5):
+        st = now + timedelta(days=day_offset)
+        s = client.post(
+            f"/api/v1/users/{slug}/slots",
+            json={
+                "service_id": srv["id"],
+                "start_time": st.isoformat(),
+                "end_time": (st + timedelta(minutes=30)).isoformat(),
+            },
+            headers=host_h,
+        ).json()
+        slots.append(s)
+
+    # ۱. لینک جلسه در لیست عمومی خدمات و بازه‌ها برای غیرمالک افشا نمی‌شود
+    pub_services = client.get(f"/api/v1/users/{slug}/services").json()
+    assert pub_services[0]["meeting_link"] is None
+    owner_services = client.get(f"/api/v1/users/{slug}/services", headers=host_h).json()
+    assert owner_services[0]["meeting_link"] == "https://meet.google.com/secret-room-123"
+
+    pub_slots = client.get(f"/api/v1/users/{slug}/slots").json()
+    assert "meeting_link" not in (pub_slots[0].get("service") or {})
+    assert "avatar_url" not in (pub_slots[0].get("user") or {})
+
+    # ۲. محدودیت حداکثر ۲ رزرو همزمان در انتظار پرداخت (جلوگیری از قفل تقویم متخصص)
+    base_payload = {
+        "service_id": srv["id"],
+        "client_name": "مراجع",
+        "client_email": two_users["client"]["email"],
+        "client_phone": "09123456789",
+    }
+    b1 = client.post("/api/v1/bookings", json={**base_payload, "slot_id": slots[0]["id"]}, headers=client_h)
+    b2 = client.post("/api/v1/bookings", json={**base_payload, "slot_id": slots[1]["id"]}, headers=client_h)
+    b3 = client.post("/api/v1/bookings", json={**base_payload, "slot_id": slots[2]["id"]}, headers=client_h)
+    assert b1.status_code == 201
+    assert b2.status_code == 201
+    assert b3.status_code == 400  # سقف ۲ نوبت در انتظار پرداخت!
+
+    b1_id = b1.json()["id"]
+    b2_id = b2.json()["id"]
+
+    # فایل تقویم .ics قبل از پرداخت مجاز نیست و پرداخت بدون کد پیگیری رد می‌شود
+    assert client.get(f"/api/v1/bookings/{b1_id}/calendar.ics", headers=client_h).status_code == 400
+    assert client.post(f"/api/v1/bookings/{b1_id}/pay", json={}, headers=client_h).status_code == 422
+    # جابه‌جایی نوبت در انتظار پرداخت مجاز نیست
+    assert (
+        client.post(
+            f"/api/v1/bookings/{b1_id}/reschedule",
+            json={"new_slot_id": slots[2]["id"]},
+            headers=client_h,
+        ).status_code
+        == 400
+    )
+
+    # ۳. پرداخت b1 و سپس لغو توسط میزبان (با تلاش میزبان برای تزریق کارت عودت خود!)
+    assert (
+        client.post(
+            f"/api/v1/bookings/{b1_id}/pay",
+            json={"tracking_code": "REPLAY-7788"},
+            headers=client_h,
+        ).status_code
+        == 200
+    )
+    # فایل .ics پس از پرداخت با دامنه timeeno.ir صادر می‌شود
+    ics_ok = client.get(f"/api/v1/bookings/{b1_id}/calendar.ics", headers=client_h)
+    assert ics_ok.status_code == 200
+    assert "@timeeno.ir" in ics_ok.text
+
+    # میزبان نمی‌تواند هنگام لغو، شماره کارت عودت مراجع را جایگزین کند
+    host_cancel = client.request(
+        "DELETE",
+        f"/api/v1/bookings/{b1_id}",
+        json={"reason": "تست امنیت", "refund_card": "6037997500001111"},
+        headers=host_h,
+    )
+    assert host_cancel.status_code == 200
+    mine = client.get("/api/v1/bookings/mine", headers=client_h).json()
+    b1_after = next(x for x in mine if x["id"] == b1_id)
+    assert b1_after["client_refund_card"] is None
+
+    # ۴. استفاده مجدد از کد پیگیری نوبت لغوشده (حتی با حروف کوچک و بدون خط تیره) مسدود است
+    replay = client.post(
+        f"/api/v1/bookings/{b2_id}/pay",
+        json={"tracking_code": "replay 7788"},
+        headers=client_h,
+    )
+    assert replay.status_code == 400
+
+    # ۵. پرداخت b2 با کد جدید و تست جلوگیری از دور زدن جریمه ۵۰٪ در کمتر از ۲۴ ساعت با جابه‌جایی
+    assert (
+        client.post(
+            f"/api/v1/bookings/{b2_id}/pay",
+            json={"tracking_code": "VALID-9911"},
+            headers=client_h,
+        ).status_code
+        == 200
+    )
+    from app.models.time_slot import TimeSlot
+
+    with SessionLocal() as db:
+        s2 = db.get(TimeSlot, slots[1]["id"])
+        assert s2 is not None
+        s2.start_time = now + timedelta(hours=5)
+        s2.end_time = now + timedelta(hours=5, minutes=30)
+        db.commit()
+
+    # کمتر از ۲۴ ساعت مانده به جلسه پولی -> مراجع نمی‌تواند جابه‌جا کند تا جریمه ۵۰٪ را دور بزند
+    bypass_attempt = client.post(
+        f"/api/v1/bookings/{b2_id}/reschedule",
+        json={"new_slot_id": slots[2]["id"]},
+        headers=client_h,
+    )
+    assert bypass_attempt.status_code == 400
+
+
+def test_inactive_host_subroutes_and_client_overlap_blocked(client, two_users):
+    slug = two_users["host"]["slug"]
+    host_h = two_users["host_headers"]
+    client_h = two_users["client_headers"]
+
+    # ساخت دومین متخصص برای تست تداخل تقویم مراجع در یک ساعت مشترک
+    uid = uuid.uuid4().hex[:8]
+    host2_email = f"host2_{uid}@example.com"
+    host2_slug = f"host2-{uid}"
+    pw = "HostTwoPass123!"
+    try:
+        assert (
+            client.post(
+                "/api/v1/users",
+                json={"email": host2_email, "full_name": "متخصص دوم", "slug": host2_slug, "password": pw},
+            ).status_code
+            == 201
+        )
+        tok2 = client.post("/api/v1/auth/login", json={"email": host2_email, "password": pw}).json()["access_token"]
+        client.cookies.clear()
+        host2_h = {"Authorization": f"Bearer {tok2}"}
+
+        srv1 = client.post(
+            f"/api/v1/users/{slug}/services",
+            json={"title": "مشاوره ۱", "duration_minutes": 30, "price": 0},
+            headers=host_h,
+        ).json()
+        srv2 = client.post(
+            f"/api/v1/users/{host2_slug}/services",
+            json={"title": "مشاوره ۲", "duration_minutes": 30, "price": 0},
+            headers=host2_h,
+        ).json()
+
+        shared_start = datetime.now(timezone.utc) + timedelta(days=6)
+        slot1 = client.post(
+            f"/api/v1/users/{slug}/slots",
+            json={
+                "service_id": srv1["id"],
+                "start_time": shared_start.isoformat(),
+                "end_time": (shared_start + timedelta(minutes=30)).isoformat(),
+            },
+            headers=host_h,
+        ).json()
+        slot2 = client.post(
+            f"/api/v1/users/{host2_slug}/slots",
+            json={
+                "service_id": srv2["id"],
+                "start_time": (shared_start + timedelta(minutes=15)).isoformat(),
+                "end_time": (shared_start + timedelta(minutes=45)).isoformat(),
+            },
+            headers=host2_h,
+        ).json()
+
+        # مراجع جلسه اول را رزرو می‌کند؛ رزرو جلسه دوم هم‌زمان (تداخل ۱۵ دقیقه‌ای) باید 409 بدهد
+        r1 = client.post(
+            "/api/v1/bookings",
+            json={
+                "slot_id": slot1["id"],
+                "service_id": srv1["id"],
+                "client_name": "مراجع",
+                "client_email": two_users["client"]["email"],
+                "client_phone": "09123456789",
+            },
+            headers=client_h,
+        )
+        assert r1.status_code == 201
+        r2 = client.post(
+            "/api/v1/bookings",
+            json={
+                "slot_id": slot2["id"],
+                "service_id": srv2["id"],
+                "client_name": "مراجع",
+                "client_email": two_users["client"]["email"],
+                "client_phone": "09123456789",
+            },
+            headers=client_h,
+        )
+        assert r2.status_code == 409
+
+        # غیرفعال شدن متخصص -> تمام مسیرهای عمومی او 404 برمی‌گردانند
+        with SessionLocal() as db:
+            u2 = db.query(User).filter(User.email == host2_email).first()
+            assert u2 is not None
+            u2.is_active = False
+            db.add(u2)
+            db.commit()
+
+        assert client.get(f"/api/v1/users/{host2_slug}").status_code == 404
+        assert client.get(f"/api/v1/users/{host2_slug}/services").status_code == 404
+        assert client.get(f"/api/v1/users/{host2_slug}/slots").status_code == 404
+        assert client.get(f"/api/v1/users/{host2_slug}/reviews").status_code == 404
+    finally:
+        _cleanup_email(host2_email)

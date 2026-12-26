@@ -1,11 +1,12 @@
 from datetime import datetime, timezone
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.deps import get_client_ip, get_current_admin_user
 from app.crud.booking import release_expired_pending_bookings
+from app.crud.time_slot import ensure_utc
 from app.db.session import get_db
 from app.models.auth_security import AuditLog
 from app.models.booking import Booking
@@ -30,7 +31,7 @@ def admin_platform_overview(
     db: Session = Depends(get_db),
     admin_user: User = Depends(get_current_admin_user),
 ):
-    """آمار کلان پلتفرم، حجم وجوه امانی (Escrow)، صف عودت و کاربران."""
+    """آمار کلان سامانه، حجم وجوه در حساب واسط، صف بازگشت وجه و کاربران."""
     release_expired_pending_bookings(db)
     total_users = db.scalar(select(func.count(User.id))) or 0
     verified_users = db.scalar(select(func.count(User.id)).where(User.is_email_verified.is_(True))) or 0
@@ -111,11 +112,11 @@ def admin_platform_overview(
 def admin_list_bookings(
     payment_status: str | None = None,
     q: str | None = None,
-    limit: int = 100,
+    limit: int = Query(default=100, ge=1, le=200),
     db: Session = Depends(get_db),
     admin_user: User = Depends(get_current_admin_user),
 ):
-    """لیست تراکنش‌ها و رزروهای مالی برای آزادسازی وجه امانی یا عودت وجه."""
+    """فهرست تراکنش‌ها و رزروهای مالی برای آزادسازی وجه امانی یا بازگشت وجه."""
     release_expired_pending_bookings(db)
     stmt = (
         select(Booking)
@@ -125,7 +126,7 @@ def admin_list_bookings(
             joinedload(Booking.client),
         )
         .order_by(Booking.created_at.desc())
-        .limit(min(limit, 200))
+        .limit(limit)
     )
     if payment_status and payment_status.strip():
         stmt = stmt.where(Booking.payment_status == payment_status.strip().upper())
@@ -182,24 +183,30 @@ def admin_release_escrow(
     db: Session = Depends(get_db),
     admin_user: User = Depends(get_current_admin_user),
 ):
-    """آزادسازی و تسویه وجه امانی (PAID_HELD -> RELEASED) به حساب بانکی متخصص."""
+    """آزادسازی و تسویه وجه امانی به حساب بانکی متخصص پس از فرا رسیدن زمان جلسه."""
     booking = db.scalar(
         select(Booking).where(Booking.id == booking_id).with_for_update()
     )
     if not booking:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found.")
-    if booking.status == "CANCELLED":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="رزرو مورد نظر یافت نشد.")
+    if booking.status not in ("CONFIRMED", "COMPLETED"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="امکان آزادسازی وجه برای نوبت لغوشده وجود ندارد.",
+            detail="امکان آزادسازی وجه برای نوبت لغوشده یا در حال لغو وجود ندارد.",
         )
     if booking.payment_status != "PAID_HELD":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="فقط نوبت‌های با وضعیت امانت (PAID_HELD) قابل آزادسازی هستند.",
+            detail="فقط نوبت‌هایی که مبلغ آن‌ها در حساب واسط است قابل آزادسازی و تسویه هستند.",
         )
 
     now = datetime.now(timezone.utc)
+    if booking.slot and ensure_utc(booking.slot.start_time) > now:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="آزادسازی و تسویه وجه تنها پس از فرا رسیدن زمان برگزاری جلسه امکان‌پذیر است.",
+        )
+
     booking.payment_status = "RELEASED"
     booking.settled_at = now
     booking.settlement_reference = payload.settlement_reference
@@ -238,7 +245,7 @@ def admin_release_escrow(
         ip_address=get_client_ip(request),
     )
     return {
-        "message": "وجه امانی با موفقیت آزاد و تسویه شد.",
+        "message": "وجه با موفقیت آزاد و تسویه شد.",
         "booking_id": booking.id,
         "status": booking.status,
         "payment_status": booking.payment_status,
@@ -256,16 +263,16 @@ def admin_complete_refund(
     db: Session = Depends(get_db),
     admin_user: User = Depends(get_current_admin_user),
 ):
-    """ثبت واریز عودت وجه به مراجع (REFUND_PENDING -> REFUNDED)."""
+    """ثبت واریز بازگشت وجه به مراجع."""
     booking = db.scalar(
         select(Booking).where(Booking.id == booking_id).with_for_update()
     )
     if not booking:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="رزرو مورد نظر یافت نشد.")
     if booking.payment_status != "REFUND_PENDING":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="فقط نوبت‌های در صف عودت (REFUND_PENDING) قابل تسویه عودت هستند.",
+            detail="فقط نوبت‌های در صف بازگشت وجه قابل ثبت تسویه هستند.",
         )
 
     now = datetime.now(timezone.utc)
@@ -280,17 +287,18 @@ def admin_complete_refund(
         create_notification(
             db,
             user_id=booking.client_id,
-            title="وجه نوبت لغوشده عودت داده شد",
-            message=f"مبلغ {booking.refund_amount:,} تومان بابت نوبت لغوشده SP-{booking.id} عودت داده شد (مرجع: {payload.settlement_reference}).",
+            title="وجه نوبت لغوشده بازگردانده شد",
+            message=f"مبلغ {booking.refund_amount:,} تومان بابت نوبت لغوشده SP-{booking.id} بازگردانده شد (مرجع: {payload.settlement_reference}).",
             notif_type="refund_completed",
             booking_id=booking.id,
         )
-    if booking.client_email:
+    client_email = booking.client.email if booking.client and booking.client.email else booking.client_email
+    if client_email:
         background_tasks.add_task(
             send_email_safe,
-            booking.client_email,
-            f"تایید عودت وجه (SP-{booking.id})",
-            f"سلام {booking.client_name}،\nمبلغ {booking.refund_amount:,} تومان بابت نوبت لغوشده SP-{booking.id} به حساب شما عودت داده شد.\nکد مرجع: {payload.settlement_reference}",
+            client_email,
+            f"تایید بازگشت وجه (SP-{booking.id})",
+            f"سلام {booking.client_name}،\nمبلغ {booking.refund_amount:,} تومان بابت نوبت لغوشده SP-{booking.id} به حساب شما بازگردانده شد.\nکد مرجع: {payload.settlement_reference}",
         )
 
     log_audit_event(
@@ -303,7 +311,7 @@ def admin_complete_refund(
         ip_address=get_client_ip(request),
     )
     return {
-        "message": "عودت وجه با موفقیت ثبت شد.",
+        "message": "بازگشت وجه با موفقیت ثبت شد.",
         "booking_id": booking.id,
         "payment_status": booking.payment_status,
         "settled_at": booking.settled_at,
@@ -314,11 +322,11 @@ def admin_complete_refund(
 @router.get("/users")
 def admin_list_users(
     q: str | None = None,
-    limit: int = 100,
+    limit: int = Query(default=100, ge=1, le=200),
     db: Session = Depends(get_db),
     admin_user: User = Depends(get_current_admin_user),
 ):
-    stmt = select(User).order_by(User.id.desc()).limit(min(limit, 200))
+    stmt = select(User).order_by(User.id.desc()).limit(limit)
     if q and q.strip():
         pat = f"%{q.strip()}%"
         stmt = stmt.where(
@@ -351,11 +359,11 @@ def admin_update_user(
 ):
     target = db.get(User, user_id)
     if not target:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="کاربر مورد نظر یافت نشد.")
     if target.id == admin_user.id and (payload.is_active is False or payload.role == "user"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="امکان غیرفعالسازی یا تنزل نقش حساب مدیر جاری وجود ندارد.",
+            detail="امکان غیرفعالسازی یا تغییر نقش حساب مدیر جاری وجود ندارد.",
         )
 
     changes: dict = {}
@@ -393,13 +401,13 @@ def admin_update_user(
 
 @router.get("/audit-logs")
 def admin_list_audit_logs(
-    limit: int = 80,
+    limit: int = Query(default=80, ge=1, le=200),
     db: Session = Depends(get_db),
     admin_user: User = Depends(get_current_admin_user),
 ):
     rows = list(
         db.scalars(
-            select(AuditLog).order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(min(limit, 200))
+            select(AuditLog).order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(limit)
         ).all()
     )
     return [

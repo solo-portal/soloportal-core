@@ -45,6 +45,7 @@ interface StoredUser {
   id?: number;
   fullName?: string;
   slug?: string;
+  role?: string;
 }
 
 const ITEMS_PER_PAGE = 6;
@@ -257,6 +258,18 @@ export default function SpecialistsSearchPage() {
                 <span className={isDark ? "hidden sm:inline text-xs text-[#98D8D0] ml-1" : "hidden sm:inline text-xs text-[#0A3D4A] ml-1"}>
                   سلام، <strong>{currentUser.fullName}</strong>
                 </span>
+                {currentUser.role === "admin" && (
+                  <Link
+                    href="/admin"
+                    className={
+                      isDark
+                        ? "text-xs font-bold px-3.5 py-2 rounded-xl border border-amber-400/35 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 transition"
+                        : "text-xs font-bold px-3.5 py-2 rounded-xl border border-amber-500/40 bg-amber-50 hover:bg-amber-100 text-amber-800 transition"
+                    }
+                  >
+                    🛡️ پنل مدیریت
+                  </Link>
+                )}
                 <Link
                   href="/dashboard?tab=my-bookings"
                   className={
@@ -271,7 +284,7 @@ export default function SpecialistsSearchPage() {
                   href="/dashboard"
                   className="text-xs font-bold px-4 py-2 rounded-xl bg-[#1D8B94] hover:bg-[#4FB8B4] text-white shadow-sm transition"
                 >
-                  پنل کاربری
+                  داشبورد من
                 </Link>
                 <button
                   type="button"
@@ -340,7 +353,7 @@ export default function SpecialistsSearchPage() {
                 : "inline-block text-xs font-semibold px-3.5 py-1.5 rounded-full bg-[#1D8B94]/10 border border-[#1D8B94]/20 text-[#1D8B94]"
             }
           >
-            دایرکتوری مشاوران و متخصصان
+            فهرست مشاوران و متخصصان
           </span>
 
           <h1
@@ -354,7 +367,7 @@ export default function SpecialistsSearchPage() {
           </h1>
 
           <p className={isDark ? "text-xs sm:text-sm text-[#98D8D0]/85" : "text-xs sm:text-sm text-[#0A3D4A]/80"}>
-            نام مشاور، استاد، آموزشگاه یا شناسه اختصاصی را جستجو کنید و زمان جلسه خود را رزرو نمایید.
+            نام مشاور، استاد، آموزشگاه یا شناسه صفحه اختصاصی را جستجو کنید و زمان جلسه خود را رزرو نمایید.
           </p>
 
           <div className="relative pt-2">
@@ -362,7 +375,7 @@ export default function SpecialistsSearchPage() {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="جستجو بر اساس نام، عنوان تخصصی، خدمت یا اسلاگ..."
+              placeholder="جستجو بر اساس نام، تخصص، عنوان جلسه یا شناسه صفحه..."
               className={
                 isDark
                   ? "w-full rounded-2xl border border-white/15 bg-[#04222B]/80 backdrop-blur-xl pl-20 pr-12 py-3.5 sm:py-4 text-base sm:text-sm text-white placeholder:text-white/40 shadow-xl outline-none transition focus:border-[#4FB8B4]"
@@ -650,15 +663,23 @@ export default function SpecialistsSearchPage() {
                         {specialist.is_email_verified && (
                           <span
                             title="هویت ایمیل تایید شده است"
-                            className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-sky-500/15 text-sky-400 border border-sky-400/25"
+                            className={
+                              isDark
+                                ? "inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-sky-500/15 text-sky-300 border border-sky-400/25"
+                                : "inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-sky-500/10 text-sky-700 border border-sky-500/30"
+                            }
                           >
                             ✓ تاییدشده
                           </span>
                         )}
                         {(specialist.total_reviews ?? 0) > 0 && (
-                          <span className="inline-flex items-center gap-0.5 text-xs font-bold text-amber-400 mr-auto">
+                          <span
+                            className={`inline-flex items-center gap-0.5 text-xs font-bold mr-auto ${
+                              isDark ? "text-amber-400" : "text-amber-600"
+                            }`}
+                          >
                             ★ {(specialist.average_rating ?? 0).toLocaleString("fa-IR")}
-                            <span className="text-[10px] opacity-70 font-normal">
+                            <span className="text-[10px] opacity-75 font-normal">
                               ({(specialist.total_reviews ?? 0).toLocaleString("fa-IR")})
                             </span>
                           </span>
@@ -812,8 +833,30 @@ export default function SpecialistsSearchPage() {
         </div>
       </main>
 
-      <footer className="py-5 text-center text-xs opacity-70 relative z-10">
-        © ۱۴۰۵ سولوپورتال (SoloPortal)
+      <footer
+        className={
+          isDark
+            ? "border-t border-white/10 bg-[#04222B]/70 py-5 px-6 text-xs relative z-10"
+            : "border-t border-[#98D8D0]/40 bg-white/75 py-5 px-6 text-xs relative z-10"
+        }
+      >
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <span className="opacity-75">© ۱۴۰۵ سولوپورتال · سامانه نوبت‌دهی و پرداخت امن</span>
+          <div className="flex flex-wrap items-center gap-5">
+            <Link href="/" className={isDark ? "text-[#98D8D0] hover:text-white transition" : "text-[#1D8B94] hover:text-[#04222B] transition"}>
+              صفحه اصلی
+            </Link>
+            {currentUser ? (
+              <Link href="/dashboard" className={isDark ? "text-[#98D8D0] hover:text-white transition" : "text-[#1D8B94] hover:text-[#04222B] transition"}>
+                داشبورد من
+              </Link>
+            ) : (
+              <Link href="/login?mode=login&redirect=/book" className={isDark ? "text-[#98D8D0] hover:text-white transition" : "text-[#1D8B94] hover:text-[#04222B] transition"}>
+                ورود / ثبت‌نام
+              </Link>
+            )}
+          </div>
+        </div>
       </footer>
     </div>
   );

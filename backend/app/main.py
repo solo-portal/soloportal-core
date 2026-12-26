@@ -10,11 +10,11 @@ from app.db.session import get_db
 
 app = FastAPI(
     title="Solo Portal API",
-    description="API سامانه جامع زمان‌بندی و رزرو آنلاین جلسات (SoloPortal)",
-    version="1.1.0",
+    description="سامانه جامع زمان‌بندی و رزرو آنلاین جلسات (Timeeno / SoloPortal)",
+    version="1.2.0",
 )
 
-# تنظیمات CORS محدودشده برای اتصال امن فرانت‌اند (Next.js) به بک‌اند با پشتیبانی از HttpOnly Cookie
+# تنظیمات CORS محدودشده برای اتصال امن فرانت‌اند به بک‌اند با پشتیبانی از نشست امن
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
@@ -31,6 +31,10 @@ async def add_security_headers(request: Request, call_next):
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if settings.is_production:
+        response.headers.setdefault(
+            "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+        )
     return response
 
 
@@ -45,7 +49,7 @@ def health_check(db: Session = Depends(get_db)):
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Database connection failed.",
+            detail="امکان برقراری ارتباط با پایگاه داده وجود ندارد.",
         ) from exc
     return {
         "status": "ok",

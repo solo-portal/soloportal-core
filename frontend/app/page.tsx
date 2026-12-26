@@ -72,7 +72,7 @@ export default function HomePage() {
   const router = useRouter();
   const [isDark, setIsDark] = useState<boolean>(true);
   const [isMounted, setIsMounted] = useState<boolean>(false);
-  const [authUser, setAuthUser] = useState<{ fullName: string; slug: string } | null>(null);
+  const [authUser, setAuthUser] = useState<{ fullName: string; slug: string; role?: string } | null>(null);
   const [heroSearchQuery, setHeroSearchQuery] = useState<string>("");
   const [featuredUsers, setFeaturedUsers] = useState<FeaturedSpecialist[]>([]);
   const [loadingSpecialists, setLoadingSpecialists] = useState<boolean>(true);
@@ -87,6 +87,7 @@ export default function HomePage() {
       setAuthUser({
         fullName: cached.fullName || "کاربر",
         slug: cached.slug || "",
+        role: cached.role,
       });
     }
     setIsMounted(true);
@@ -95,7 +96,7 @@ export default function HomePage() {
   useEffect(() => {
     syncSessionUser().then((me) => {
       if (me) {
-        setAuthUser({ fullName: me.fullName || "کاربر", slug: me.slug || "" });
+        setAuthUser({ fullName: me.fullName || "کاربر", slug: me.slug || "", role: me.role });
       } else {
         setAuthUser(null);
       }
@@ -249,8 +250,8 @@ export default function HomePage() {
         }
       >
         <div className="w-full max-w-[1600px] mx-auto px-4 sm:px-8 lg:px-12 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-8">
-            <a href="#" className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-6">
+            <a href="/" className="flex items-center gap-3 shrink-0">
               <div
                 className={
                   isDark
@@ -269,6 +270,16 @@ export default function HomePage() {
               >
                 سولو<span className={isDark ? "text-[#98D8D0]" : "text-[#1D8B94]"}>پورتال</span>
               </span>
+            </a>
+            <a
+              href="/book"
+              className={
+                isDark
+                  ? "hidden md:inline-block text-sm font-medium text-[#98D8D0] hover:text-white transition"
+                  : "hidden md:inline-block text-sm font-medium text-[#1D8B94] hover:text-[#04222B] transition"
+              }
+            >
+              فهرست متخصصان
             </a>
           </div>
 
@@ -296,6 +307,18 @@ export default function HomePage() {
 
             {authUser ? (
               <>
+                {authUser.role === "admin" && (
+                  <a
+                    href="/admin"
+                    className={
+                      isDark
+                        ? "text-xs sm:text-sm font-bold px-3.5 py-2 rounded-xl border border-amber-400/35 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 whitespace-nowrap transition"
+                        : "text-xs sm:text-sm font-bold px-3.5 py-2 rounded-xl border border-amber-500/40 bg-amber-50 hover:bg-amber-100 text-amber-800 whitespace-nowrap transition"
+                    }
+                  >
+                    🛡️ پنل مدیریت
+                  </a>
+                )}
                 <a
                   href="/dashboard?tab=my-bookings"
                   className={
@@ -310,7 +333,7 @@ export default function HomePage() {
                   href="/dashboard"
                   className="text-xs sm:text-sm font-bold px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-2xl bg-[#1D8B94] hover:bg-[#4FB8B4] text-white shadow-md whitespace-nowrap max-w-[155px] sm:max-w-[220px] truncate transition"
                 >
-                  پنل {authUser.fullName}
+                  داشبورد {authUser.fullName}
                 </a>
                 <button
                   type="button"
@@ -439,7 +462,7 @@ export default function HomePage() {
           </a>
 
           <a
-            href="/dashboard"
+            href={authUser ? "/dashboard" : "/login?mode=login&redirect=/dashboard"}
             className={
               isDark
                 ? "font-semibold px-7 py-3.5 rounded-2xl border flex items-center gap-2 bg-white/10 hover:bg-white/15 text-[#E2F4F0] border-white/20 transition"
@@ -449,7 +472,7 @@ export default function HomePage() {
             <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
             </svg>
-            ورود به داشبورد فریلنسر
+            {authUser ? "ورود به داشبورد من" : "ورود به داشبورد متخصص"}
           </a>
         </div>
 
@@ -614,7 +637,7 @@ export default function HomePage() {
                   : "text-[11px] font-mono px-3 sm:px-4 py-1 rounded-lg bg-white border border-[#98D8D0]/50 text-[#1D8B94] truncate max-w-full"
               }
             >
-              soloportal.ir/book/your-name
+              timeeno.ir/book/your-name
             </div>
 
             <span
@@ -624,7 +647,7 @@ export default function HomePage() {
                   : "text-[11px] px-3 py-1 rounded-full font-bold border bg-amber-500/10 text-amber-700 border-amber-500/30"
               }
             >
-              دمو نمایشی
+              پیش‌نمایش تعاملی
             </span>
           </div>
 
@@ -1006,7 +1029,7 @@ export default function HomePage() {
                 : "text-sm sm:text-base text-[#0A3D4A]/80"
             }
           >
-            تمام ابزارهایی که برای اتوماسیون جلسات و رشد کسب‌وکار مستقل خود نیاز دارید.
+            تمام ابزارهایی که برای مدیریت خودکار جلسات و رشد کسب‌وکار مستقل خود نیاز دارید.
           </p>
         </div>
 
@@ -1059,7 +1082,7 @@ export default function HomePage() {
               جلوگیری از رزرو دوگانه
             </h3>
             <p className={isDark ? "text-xs sm:text-sm leading-relaxed text-[#E2F4F0]/75" : "text-xs sm:text-sm leading-relaxed text-[#0A3D4A]/80"}>
-              قفل همزمانی در سطح پایگاه داده و جلوگیری قطعی از رزرو همزمان یک بازه زمانی توسط دو مراجع.
+              جلوگیری خودکار و قطعی از رزرو هم‌زمان یک ساعت توسط دو مراجع، همراه با محافظت از تداخل تقویم.
             </p>
           </div>
 
@@ -1082,10 +1105,10 @@ export default function HomePage() {
               </svg>
             </div>
             <h3 className={isDark ? "font-bold text-base text-white" : "font-bold text-base text-[#04222B]"}>
-              پورتال رزرو با اسلاگ یکتا
+              صفحه رزرو با نشانی اختصاصی
             </h3>
             <p className={isDark ? "text-xs sm:text-sm leading-relaxed text-[#E2F4F0]/75" : "text-xs sm:text-sm leading-relaxed text-[#0A3D4A]/80"}>
-              آدرس اختصاصی مثل soloportal.ir/book/your-name برای اشتراک‌گذاری مستقیم در شبکه‌های اجتماعی.
+              نشانی شخصی مانند timeeno.ir/book/your-name برای اشتراک‌گذاری مستقیم در شبکه‌های اجتماعی و بیو.
             </p>
           </div>
 
@@ -1108,10 +1131,10 @@ export default function HomePage() {
               </svg>
             </div>
             <h3 className={isDark ? "font-bold text-base text-white" : "font-bold text-base text-[#04222B]"}>
-              احراز هویت JWT امن
+              ورود ایمن و حساب واسط
             </h3>
             <p className={isDark ? "text-xs sm:text-sm leading-relaxed text-[#E2F4F0]/75" : "text-xs sm:text-sm leading-relaxed text-[#0A3D4A]/80"}>
-              محافظت دو سطحی از اطلاعات فریلنسرها و حفظ حریم خصوصی مراجعان با توکن‌های رمزنگاری‌شده.
+              تایید واقعی ایمیل، حفاظت کامل از حریم خصوصی و تسویه شفاف مبالغ از طریق حساب واسط امن.
             </p>
           </div>
         </div>
@@ -1165,17 +1188,35 @@ export default function HomePage() {
       >
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4 text-xs">
           <span className={isDark ? "text-[#98D8D0]/80" : "text-[#0A3D4A]/80"}>
-            © ۱۴۰۵ سولوپورتال (SoloPortal) - پلتفرم جامع و هوشمند مدیریت جلسات
+            © ۱۴۰۵ سولوپورتال — سامانه هوشمند نوبت‌دهی و تسویه امن
           </span>
-          <div className="flex items-center gap-6">
-            <a href="/login?mode=login" className={isDark ? "text-[#98D8D0] hover:text-white transition" : "text-[#1D8B94] hover:text-[#04222B] transition"}>
-              ورود اعضا
-            </a>
-            <a href="/login?mode=register" className={isDark ? "text-[#98D8D0] hover:text-white transition" : "text-[#1D8B94] hover:text-[#04222B] transition"}>
-              ثبت‌نام
-            </a>
+          <div className="flex flex-wrap items-center gap-6">
+            {authUser ? (
+              <>
+                <a href="/dashboard" className={isDark ? "text-[#98D8D0] hover:text-white transition" : "text-[#1D8B94] hover:text-[#04222B] transition"}>
+                  داشبورد من
+                </a>
+                <a href="/dashboard?tab=my-bookings" className={isDark ? "text-[#98D8D0] hover:text-white transition" : "text-[#1D8B94] hover:text-[#04222B] transition"}>
+                  نوبت‌های من
+                </a>
+                {authUser.role === "admin" && (
+                  <a href="/admin" className={isDark ? "text-amber-300 hover:text-white transition" : "text-amber-700 hover:text-[#04222B] transition"}>
+                    پنل مدیریت
+                  </a>
+                )}
+              </>
+            ) : (
+              <>
+                <a href="/login?mode=login" className={isDark ? "text-[#98D8D0] hover:text-white transition" : "text-[#1D8B94] hover:text-[#04222B] transition"}>
+                  ورود اعضا
+                </a>
+                <a href="/login?mode=register" className={isDark ? "text-[#98D8D0] hover:text-white transition" : "text-[#1D8B94] hover:text-[#04222B] transition"}>
+                  ثبت‌نام رایگان
+                </a>
+              </>
+            )}
             <a href="/book" className={isDark ? "text-[#98D8D0] hover:text-white transition" : "text-[#1D8B94] hover:text-[#04222B] transition"}>
-              جستجوی متخصصان
+              فهرست متخصصان
             </a>
           </div>
         </div>

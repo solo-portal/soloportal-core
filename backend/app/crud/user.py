@@ -21,11 +21,15 @@ def get_user_by_slug(db: Session, slug: str) -> User | None:
 
 
 def search_users(db: Session, query: str | None = None, limit: int = 50) -> list[User]:
-    """جستجوی متخصصان فعال (دارای حداقل یک خدمت فعال) بر اساس نام، اسلاگ، عنوان، استان، شهر یا خدمت."""
+    """جستجوی متخصصان فعال (دارای حداقل یک خدمت فعال) بر اساس نام، شناسه صفحه، عنوان، استان، شهر یا خدمت."""
     stmt = select(User).where(
         User.is_active == True,
         User.services.any(Service.is_active == True),
     )
+    # در محیط واقعی فقط متخصصانی که نشانی ایمیل خود را تایید کرده‌اند در فهرست عمومی نمایش داده می‌شوند
+    if settings.is_production:
+        stmt = stmt.where(User.is_email_verified.is_(True))
+
     if query and query.strip():
         pattern = f"%{query.strip()}%"
         stmt = stmt.where(
@@ -114,7 +118,9 @@ def search_users_with_stats(
     return results
 
 
-def create_user(db: Session, user_in: UserCreate) -> User:
+def create_user(
+    db: Session, user_in: UserCreate, *, is_email_verified: bool = False
+) -> User:
     normalized_email = str(user_in.email).lower().strip()
     assigned_role = "admin" if normalized_email in settings.admin_emails_set else "user"
     db_user = User(
@@ -134,7 +140,7 @@ def create_user(db: Session, user_in: UserCreate) -> User:
         bank_card_number=user_in.bank_card_number,
         bank_card_holder=user_in.bank_card_holder.strip() if user_in.bank_card_holder else None,
         role=assigned_role,
-        is_email_verified=False,
+        is_email_verified=is_email_verified,
     )
     db.add(db_user)
     db.commit()

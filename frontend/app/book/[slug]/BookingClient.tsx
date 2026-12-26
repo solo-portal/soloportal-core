@@ -83,11 +83,14 @@ export default function DynamicBookingPage() {
   // اطلاعات فریلنسر و خدمات از بک‌اند
   const [freelancer, setFreelancer] = useState<FreelancerProfile | null>(null);
   const [services, setServices] = useState<ServiceOption[]>([]);
+  const [allOpenSlots, setAllOpenSlots] = useState<TimeSlotOption[]>([]);
   const [slots, setSlots] = useState<TimeSlotOption[]>([]);
   const [isLoadingPage, setIsLoadingPage] = useState<boolean>(true);
   const [isLoadingSlots, setIsLoadingSlots] = useState<boolean>(false);
   const [notFoundError, setNotFoundError] = useState<string>("");
   const [reviewsSummary, setReviewsSummary] = useState<ReviewSummary | null>(null);
+  const [portalLinkCopied, setPortalLinkCopied] = useState<boolean>(false);
+  const [bookingCodeCopied, setBookingCodeCopied] = useState<boolean>(false);
 
   // مراحل ویزارد: 1 = انتخاب خدمت | 2 = انتخاب زمان | 3 = مشخصات و تایید
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -192,6 +195,52 @@ export default function DynamicBookingPage() {
     }
   };
 
+  const getTehranHour = (isoString: string) => {
+    try {
+      const hourStr = new Intl.DateTimeFormat("en-GB", {
+        hour: "2-digit",
+        hour12: false,
+        timeZone: "Asia/Tehran",
+      }).format(new Date(isoString));
+      return Number(hourStr);
+    } catch {
+      return 12;
+    }
+  };
+
+  const buildGoogleCalendarUrl = (
+    bookingId: number,
+    slotItem: TimeSlotOption,
+    serviceTitle: string,
+    hostName: string,
+    meetingLink?: string
+  ) => {
+    const toGCalTime = (iso: string) =>
+      new Date(iso).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+    const params = new URLSearchParams({
+      action: "TEMPLATE",
+      text: `${serviceTitle} — ${hostName} (SP-${bookingId})`,
+      dates: `${toGCalTime(slotItem.start_time)}/${toGCalTime(slotItem.end_time)}`,
+      details: [
+        `کد رزرو: SP-${bookingId}`,
+        `متخصص: ${hostName}`,
+        meetingLink ? `لینک جلسه آنلاین: ${meetingLink}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      location: meetingLink || "جلسه آنلاین — timeeno.ir",
+    });
+    return `https://calendar.google.com/calendar/render?${params.toString()}`;
+  };
+
+  const serviceSlotCounts = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const s of allOpenSlots) {
+      counts.set(s.service_id, (counts.get(s.service_id) || 0) + 1);
+    }
+    return counts;
+  }, [allOpenSlots]);
+
   const dayGroups = useMemo(() => {
     const groups: { key: string; label: string; slots: TimeSlotOption[] }[] = [];
     const map = new Map<string, { key: string; label: string; slots: TimeSlotOption[] }>();
@@ -213,12 +262,32 @@ export default function DynamicBookingPage() {
       ? selectedDayKey
       : dayGroups[0]?.key || "";
   const activeDayGroup = dayGroups.find((g) => g.key === activeDayKey) || null;
+  const activeDayIndex = dayGroups.findIndex((g) => g.key === activeDayKey);
+
+  const activeDayTimeBuckets = useMemo(() => {
+    if (!activeDayGroup) return [];
+    const morning: TimeSlotOption[] = [];
+    const afternoon: TimeSlotOption[] = [];
+    const evening: TimeSlotOption[] = [];
+    for (const sl of activeDayGroup.slots) {
+      const hr = getTehranHour(sl.start_time);
+      if (hr < 12) morning.push(sl);
+      else if (hr < 17) afternoon.push(sl);
+      else evening.push(sl);
+    }
+    return [
+      { key: "morning", label: "☀️ صبح (قبل از ۱۲)", items: morning },
+      { key: "afternoon", label: "🌤 ظهر و بعدازظهر (۱۲ تا ۱۷)", items: afternoon },
+      { key: "evening", label: "🌙 عصر و شب (۱۷ به بعد)", items: evening },
+    ].filter((b) => b.items.length > 0);
+  }, [activeDayGroup]);
 
   const [loggedInUser, setLoggedInUser] = useState<{
     id?: number;
     slug?: string;
     fullName?: string;
     email?: string;
+    role?: string;
   } | null>(null);
 
   const prevSlugRef = useRef<string>(slug);
@@ -330,21 +399,29 @@ export default function DynamicBookingPage() {
       setIsLoadingPage(true);
       setNotFoundError("");
       try {
-        const [profileData, servicesData, reviewsData] = await Promise.all([
+        const [profileData, servicesData, reviewsData, allSlotsData] = await Promise.all([
           apiRequest<FreelancerProfile>(`/users/${slug}`, { method: "GET" }),
           apiRequest<ServiceOption[]>(`/users/${slug}/services`, { method: "GET" }),
           apiRequest<ReviewSummary>(`/users/${slug}/reviews`, { method: "GET" }).catch(() => null),
+          apiRequest<TimeSlotOption[]>(`/users/${slug}/slots`, { method: "GET" }).catch(() => []),
         ]);
 
         setFreelancer(profileData);
         setReviewsSummary(reviewsData);
+        const openSlotsList = (Array.isArray(allSlotsData) ? allSlotsData : []).filter(
+          (s) => !s.is_booked && new Date(s.start_time).getTime() > Date.now()
+        );
+        setAllOpenSlots(openSlotsList);
         const validServices = Array.isArray(servicesData) ? servicesData : [];
         setServices(validServices);
         if (validServices.length > 0) {
+          const firstWithSlots = validServices.find((srv) =>
+            openSlotsList.some((sl) => sl.service_id === srv.id)
+          );
           setSelectedServiceId((prev) =>
             prev !== null && validServices.some((s) => s.id === prev)
               ? prev
-              : validServices[0].id
+              : (firstWithSlots || validServices[0]).id
           );
         } else {
           setSelectedServiceId(null);
@@ -659,29 +736,54 @@ export default function DynamicBookingPage() {
               )}
             </button>
 
-            {confirmedBookingId === null && (
-              <a
-                href="/book"
-                className={
-                  isDark
-                    ? "text-xs sm:text-sm font-medium px-3 sm:px-3.5 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/15 text-[#98D8D0] whitespace-nowrap transition"
-                    : "text-xs sm:text-sm font-medium px-3 sm:px-3.5 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#1D8B94] whitespace-nowrap transition"
-                }
-              >
-                جستجوی متخصصان
-              </a>
-            )}
+            <a
+              href="/book"
+              className={
+                isDark
+                  ? "text-xs sm:text-sm font-medium px-3 sm:px-3.5 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/15 text-[#98D8D0] whitespace-nowrap transition"
+                  : "text-xs sm:text-sm font-medium px-3 sm:px-3.5 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#1D8B94] whitespace-nowrap transition"
+              }
+            >
+              فهرست متخصصان
+            </a>
 
-            {confirmedBookingId === null && isLoggedIn && (
+            {isLoggedIn ? (
+              <>
+                {loggedInUser?.role === "admin" && (
+                  <a
+                    href="/admin"
+                    className={
+                      isDark
+                        ? "hidden sm:inline-block text-xs font-bold px-3 py-2 rounded-xl border border-amber-400/35 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 whitespace-nowrap transition"
+                        : "hidden sm:inline-block text-xs font-bold px-3 py-2 rounded-xl border border-amber-500/40 bg-amber-50 hover:bg-amber-100 text-amber-800 whitespace-nowrap transition"
+                    }
+                  >
+                    🛡️ مدیریت
+                  </a>
+                )}
+                <a
+                  href="/dashboard?tab=my-bookings"
+                  className={
+                    isDark
+                      ? "text-xs sm:text-sm font-medium px-3 sm:px-3.5 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/15 text-[#98D8D0] whitespace-nowrap transition"
+                      : "text-xs sm:text-sm font-medium px-3 sm:px-3.5 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#1D8B94] whitespace-nowrap transition"
+                  }
+                >
+                  نوبت‌های من
+                </a>
+                <a
+                  href="/dashboard"
+                  className="text-xs sm:text-sm font-bold px-3.5 py-2 rounded-xl bg-[#1D8B94] hover:bg-[#4FB8B4] text-white whitespace-nowrap transition"
+                >
+                  داشبورد من
+                </a>
+              </>
+            ) : (
               <a
-                href="/dashboard?tab=my-bookings"
-                className={
-                  isDark
-                    ? "text-xs sm:text-sm font-medium px-3 sm:px-3.5 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/15 text-[#98D8D0] whitespace-nowrap transition"
-                    : "text-xs sm:text-sm font-medium px-3 sm:px-3.5 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#1D8B94] whitespace-nowrap transition"
-                }
+                href={`/login?mode=login&redirect=${encodeURIComponent(`/book/${slug}`)}`}
+                className="text-xs sm:text-sm font-bold px-3.5 py-2 rounded-xl bg-[#1D8B94] hover:bg-[#4FB8B4] text-white whitespace-nowrap transition"
               >
-                نوبت‌های من
+                ورود / ثبت‌نام
               </a>
             )}
 
@@ -689,8 +791,8 @@ export default function DynamicBookingPage() {
               href="/"
               className={
                 isDark
-                  ? "text-xs sm:text-sm font-medium px-3 sm:px-4 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-[#E2F4F0] whitespace-nowrap transition"
-                  : "text-xs sm:text-sm font-medium px-3 sm:px-4 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#04222B] whitespace-nowrap transition"
+                  ? "hidden sm:inline-block text-xs sm:text-sm font-medium px-3 sm:px-4 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-[#E2F4F0] whitespace-nowrap transition"
+                  : "hidden sm:inline-block text-xs sm:text-sm font-medium px-3 sm:px-4 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#04222B] whitespace-nowrap transition"
               }
             >
               صفحه اصلی
@@ -863,7 +965,11 @@ export default function DynamicBookingPage() {
                       {freelancer.is_email_verified && (
                         <span
                           title="هویت ایمیل تایید شده است"
-                          className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-500/15 text-sky-400 border border-sky-400/25"
+                          className={
+                            isDark
+                              ? "inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-500/15 text-sky-300 border border-sky-400/25"
+                              : "inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-500/10 text-sky-700 border border-sky-500/30"
+                          }
                         >
                           ✓ تاییدشده
                         </span>
@@ -879,6 +985,26 @@ export default function DynamicBookingPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const url = `${window.location.origin}/book/${freelancer.slug}`;
+                        await navigator.clipboard.writeText(url);
+                        setPortalLinkCopied(true);
+                        setTimeout(() => setPortalLinkCopied(false), 2000);
+                      } catch {
+                        // نادیده گرفتن
+                      }
+                    }}
+                    className={
+                      isDark
+                        ? "inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full font-semibold bg-white/10 hover:bg-white/20 text-[#E2F4F0] border border-white/15 cursor-pointer transition"
+                        : "inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full font-semibold bg-[#F2F8F6] hover:bg-[#E2F4F0] text-[#0A3D4A] border border-[#98D8D0]/60 cursor-pointer transition"
+                    }
+                  >
+                    {portalLinkCopied ? "✓ لینک کپی شد" : "🔗 اشتراک‌گذاری صفحه"}
+                  </button>
                   {reviewsSummary && reviewsSummary.total_reviews > 0 && (
                     <span
                       className={
@@ -1031,6 +1157,7 @@ export default function DynamicBookingPage() {
                   <div className="space-y-3">
                     {services.map((service) => {
                       const isSelected = selectedServiceId === service.id;
+                      const openCount = serviceSlotCounts.get(service.id) || 0;
                       return (
                         <div
                           key={service.id}
@@ -1068,6 +1195,21 @@ export default function DynamicBookingPage() {
                                 }
                               >
                                 {formatPersianNumber(service.duration_minutes)} دقیقه
+                              </span>
+                              <span
+                                className={
+                                  openCount > 0
+                                    ? isDark
+                                      ? "text-[10px] px-2 py-0.5 rounded-full font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-400/25 shrink-0 whitespace-nowrap"
+                                      : "text-[10px] px-2 py-0.5 rounded-full font-semibold bg-emerald-50 text-emerald-700 border border-emerald-300 shrink-0 whitespace-nowrap"
+                                    : isDark
+                                    ? "text-[10px] px-2 py-0.5 rounded-full font-semibold bg-white/5 text-white/55 border border-white/10 shrink-0 whitespace-nowrap"
+                                    : "text-[10px] px-2 py-0.5 rounded-full font-semibold bg-slate-100 text-slate-600 border border-slate-200 shrink-0 whitespace-nowrap"
+                                }
+                              >
+                                {openCount > 0
+                                  ? `${formatPersianNumber(openCount)} زمان آزاد`
+                                  : "فعلاً بدون زمان آزاد"}
                               </span>
                             </div>
                             <p className={isDark ? "text-xs text-[#E2F4F0]/70 pr-5" : "text-xs text-[#0A3D4A]/80 pr-5"}>
@@ -1119,7 +1261,7 @@ export default function DynamicBookingPage() {
                       بازه‌های زمانی آزاد برای «{selectedService?.title}»:
                     </p>
                     <span className={isDark ? "text-[11px] text-[#98D8D0]/80" : "text-[11px] text-[#0A3D4A]/75"}>
-                      🕒 همه ساعت‌ها به وقت تهران (IRST) است
+                      🕒 همه ساعت‌ها به وقت رسمی ایران (تهران) است
                     </span>
                   </div>
 
@@ -1131,19 +1273,80 @@ export default function DynamicBookingPage() {
                     <div
                       className={
                         isDark
-                          ? "p-6 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-300 text-center"
-                          : "p-6 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 text-center"
+                          ? "p-6 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-300 text-center space-y-3"
+                          : "p-6 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 text-center space-y-3"
                       }
                     >
-                      در حال حاضر هیچ بازه زمانی آزادی برای این خدمت ثبت نشده است.
+                      <p>در حال حاضر هیچ بازه زمانی آزادی برای این خدمت ثبت نشده است.</p>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        {services.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setStep(1)}
+                            className="px-4 py-2 rounded-xl bg-[#1D8B94] hover:bg-[#4FB8B4] text-white font-bold cursor-pointer transition"
+                          >
+                            انتخاب خدمت دیگر
+                          </button>
+                        )}
+                        <a
+                          href="/book"
+                          className={
+                            isDark
+                              ? "px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-[#E2F4F0] font-semibold transition"
+                              : "px-4 py-2 rounded-xl bg-white hover:bg-[#E2F4F0] text-[#04222B] border border-[#98D8D0] font-semibold transition"
+                          }
+                        >
+                          مشاهده سایر متخصصان
+                        </a>
+                      </div>
                     </div>
                   ) : (
                     <div className="space-y-5">
                       <div className="space-y-2">
-                        <p className={isDark ? "text-xs text-[#98D8D0]" : "text-xs text-[#0A3D4A]/80"}>
-                          ۱. روز موردنظر را انتخاب کنید:
-                        </p>
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className={isDark ? "text-xs text-[#98D8D0]" : "text-xs text-[#0A3D4A]/80"}>
+                            ۱. روز موردنظر را انتخاب کنید ({formatPersianNumber(dayGroups.length)} روز آزاد):
+                          </p>
+                          {dayGroups.length > 1 && (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={activeDayIndex <= 0}
+                                onClick={() => {
+                                  if (activeDayIndex > 0) {
+                                    setSelectedDayKey(dayGroups[activeDayIndex - 1].key);
+                                    setSelectedSlotId(null);
+                                  }
+                                }}
+                                className={
+                                  isDark
+                                    ? "px-2.5 py-1 rounded-lg text-[11px] bg-white/5 hover:bg-white/15 disabled:opacity-35 border border-white/10 cursor-pointer"
+                                    : "px-2.5 py-1 rounded-lg text-[11px] bg-white hover:bg-[#E2F4F0] disabled:opacity-35 border border-[#98D8D0]/60 cursor-pointer"
+                                }
+                              >
+                                روز قبل
+                              </button>
+                              <button
+                                type="button"
+                                disabled={activeDayIndex >= dayGroups.length - 1}
+                                onClick={() => {
+                                  if (activeDayIndex < dayGroups.length - 1) {
+                                    setSelectedDayKey(dayGroups[activeDayIndex + 1].key);
+                                    setSelectedSlotId(null);
+                                  }
+                                }}
+                                className={
+                                  isDark
+                                    ? "px-2.5 py-1 rounded-lg text-[11px] bg-white/5 hover:bg-white/15 disabled:opacity-35 border border-white/10 cursor-pointer"
+                                    : "px-2.5 py-1 rounded-lg text-[11px] bg-white hover:bg-[#E2F4F0] disabled:opacity-35 border border-[#98D8D0]/60 cursor-pointer"
+                                }
+                              >
+                                روز بعد
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex gap-2 overflow-x-auto pb-2 snap-x">
                           {dayGroups.map((group) => {
                             const isActiveDay = group.key === activeDayKey;
                             return (
@@ -1158,10 +1361,10 @@ export default function DynamicBookingPage() {
                                 }}
                                 className={
                                   isActiveDay
-                                    ? "px-3.5 py-2 rounded-xl text-xs font-bold bg-[#1D8B94] text-white border border-[#4FB8B4] shadow-sm cursor-pointer transition"
+                                    ? "shrink-0 snap-start px-3.5 py-2.5 rounded-xl text-xs font-bold bg-[#1D8B94] text-white border border-[#4FB8B4] shadow-sm cursor-pointer transition"
                                     : isDark
-                                    ? "px-3.5 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/15 text-[#98D8D0] border border-white/10 cursor-pointer transition"
-                                    : "px-3.5 py-2 rounded-xl text-xs font-medium bg-white hover:bg-[#E2F4F0] text-[#0A3D4A] border border-[#98D8D0]/50 cursor-pointer transition"
+                                    ? "shrink-0 snap-start px-3.5 py-2.5 rounded-xl text-xs font-medium bg-white/5 hover:bg-white/15 text-[#98D8D0] border border-white/10 cursor-pointer transition"
+                                    : "shrink-0 snap-start px-3.5 py-2.5 rounded-xl text-xs font-medium bg-white hover:bg-[#E2F4F0] text-[#0A3D4A] border border-[#98D8D0]/50 cursor-pointer transition"
                                 }
                               >
                                 {group.label}{" "}
@@ -1175,33 +1378,44 @@ export default function DynamicBookingPage() {
                       </div>
 
                       {activeDayGroup && (
-                        <div className="space-y-2 pt-2 border-t border-current/10">
+                        <div className="space-y-4 pt-2 border-t border-current/10">
                           <p className={isDark ? "text-xs text-[#98D8D0]" : "text-xs text-[#0A3D4A]/80"}>
                             ۲. ساعت‌های آزاد {activeDayGroup.label}:
                           </p>
-                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                            {activeDayGroup.slots.map((slot) => {
-                              const isSelected = selectedSlotId === slot.id;
-                              return (
-                                <button
-                                  key={slot.id}
-                                  type="button"
-                                  onClick={() => setSelectedSlotId(slot.id)}
-                                  className={
-                                    isSelected
-                                      ? "p-3 rounded-2xl text-xs font-bold bg-[#1D8B94] text-white border border-[#4FB8B4] shadow-md cursor-pointer flex items-center justify-center gap-2 transition"
-                                      : isDark
-                                      ? "p-3 rounded-2xl text-xs font-medium bg-white/5 hover:bg-white/15 text-[#98D8D0] border border-white/10 cursor-pointer flex items-center justify-center gap-2 transition"
-                                      : "p-3 rounded-2xl text-xs font-medium bg-white hover:bg-[#E2F4F0] text-[#1D8B94] border border-[#98D8D0]/50 cursor-pointer flex items-center justify-center gap-2 transition"
-                                  }
-                                >
-                                  <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                                  </svg>
-                                  <span>ساعت {formatSlotTimeOnly(slot.start_time)}</span>
-                                </button>
-                              );
-                            })}
+                          <div className="space-y-4">
+                            {activeDayTimeBuckets.map((bucket) => (
+                              <div key={bucket.key} className="space-y-2">
+                                <div className="text-[11px] font-semibold opacity-75">
+                                  {bucket.label}
+                                </div>
+                                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                  {bucket.items.map((slot) => {
+                                    const isSelected = selectedSlotId === slot.id;
+                                    return (
+                                      <button
+                                        key={slot.id}
+                                        type="button"
+                                        onClick={() => setSelectedSlotId(slot.id)}
+                                        className={
+                                          isSelected
+                                            ? "p-3 rounded-2xl text-xs font-bold bg-[#1D8B94] text-white border border-[#4FB8B4] shadow-md cursor-pointer flex items-center justify-center gap-1.5 transition"
+                                            : isDark
+                                            ? "p-3 rounded-2xl text-xs font-medium bg-white/5 hover:bg-white/15 text-[#98D8D0] border border-white/10 cursor-pointer flex items-center justify-center gap-1.5 transition"
+                                            : "p-3 rounded-2xl text-xs font-medium bg-white hover:bg-[#E2F4F0] text-[#1D8B94] border border-[#98D8D0]/50 cursor-pointer flex items-center justify-center gap-1.5 transition"
+                                        }
+                                      >
+                                        <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                          <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                        </svg>
+                                        <span>
+                                          {formatSlotTimeOnly(slot.start_time)} تا {formatSlotTimeOnly(slot.end_time)}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ))}
                           </div>
                         </div>
                       )}
@@ -1536,18 +1750,59 @@ export default function DynamicBookingPage() {
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                  {confirmedBookingId !== null && confirmedSlotSnapshot && selectedService && freelancer && (
+                    <a
+                      href={buildGoogleCalendarUrl(
+                        confirmedBookingId,
+                        confirmedSlotSnapshot,
+                        selectedService.title,
+                        freelancer.full_name,
+                        confirmedMeetingLink
+                      )}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={
+                        isDark
+                          ? "px-4 py-2.5 rounded-xl text-xs font-bold bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 border border-sky-400/30 transition"
+                          : "px-4 py-2.5 rounded-xl text-xs font-bold bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-300 transition"
+                      }
+                    >
+                      📅 افزودن به تقویم گوگل ↗
+                    </a>
+                  )}
                   {confirmedBookingId !== null && (
                     <a
                       href={`${getApiV1Base()}/bookings/${confirmedBookingId}/calendar.ics`}
                       className={
                         isDark
-                          ? "px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border border-emerald-400/30 transition"
-                          : "px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 transition"
+                          ? "px-4 py-2.5 rounded-xl text-xs font-bold bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-300 border border-emerald-400/30 transition"
+                          : "px-4 py-2.5 rounded-xl text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 transition"
                       }
                     >
-                      📅 افزودن به تقویم (.ics)
+                      📥 ذخیره در تقویم دستگاه
                     </a>
+                  )}
+                  {confirmedBookingId !== null && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(`SP-${confirmedBookingId}`);
+                          setBookingCodeCopied(true);
+                          setTimeout(() => setBookingCodeCopied(false), 2000);
+                        } catch {
+                          // نادیده گرفتن
+                        }
+                      }}
+                      className={
+                        isDark
+                          ? "px-4 py-2.5 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/15 text-[#E2F4F0] border border-white/15 cursor-pointer transition"
+                          : "px-4 py-2.5 rounded-xl text-xs font-semibold bg-[#F2F8F6] hover:bg-[#E2F4F0] text-[#04222B] border border-[#98D8D0]/60 cursor-pointer transition"
+                      }
+                    >
+                      {bookingCodeCopied ? "✓ کد رزرو کپی شد" : `کپی کد SP-${confirmedBookingId}`}
+                    </button>
                   )}
                   <button
                     type="button"
@@ -1576,7 +1831,7 @@ export default function DynamicBookingPage() {
                         : "px-5 py-2.5 rounded-xl text-xs font-semibold bg-[#E2F4F0] hover:bg-[#98D8D0]/40 text-[#04222B] border border-[#1D8B94]/25 transition"
                     }
                   >
-                    جستجوی متخصصان
+                    فهرست متخصصان
                   </a>
                 </div>
               </div>
@@ -1657,10 +1912,10 @@ export default function DynamicBookingPage() {
 
             <div className="space-y-2">
               <h3 className={isDark ? "text-lg font-extrabold text-white" : "text-lg font-extrabold text-[#04222B]"}>
-                برای رزرو نوبت باید احراز هویت شوید
+                برای ثبت نوبت، وارد حساب کاربری شوید
               </h3>
               <p className="text-xs opacity-75 leading-relaxed">
-                لطفاً ابتدا وارد حساب کاربری خود شوید یا ثبت‌نام کنید تا نوبت به نام شما ثبت شود.
+                لطفاً وارد حساب کاربری خود شوید یا ثبت‌نام کنید تا نوبت با نام شما ثبت شده و رسید آن برایتان ارسال شود.
               </p>
             </div>
 
@@ -1796,7 +2051,7 @@ export default function DynamicBookingPage() {
                   {formatPrice(selectedService.price)}
                 </strong>
               </div>
-              <div className="pt-1.5 text-[11px] text-amber-400 font-semibold">
+              <div className={`pt-1.5 text-[11px] font-semibold ${isDark ? "text-amber-400" : "text-amber-700"}`}>
                 {paymentCountdownSeconds !== null && paymentCountdownSeconds > 0
                   ? `⏱ مهلت باقی‌مانده برای ثبت کد پیگیری: ${Math.floor(paymentCountdownSeconds / 60)
                       .toLocaleString("fa-IR")
@@ -1874,7 +2129,7 @@ export default function DynamicBookingPage() {
 
       {/* فوتر ساده */}
       <footer className="py-5 text-center text-xs opacity-70 relative z-10">
-        © ۱۴۰۵ سولوپورتال (SoloPortal) - پورتال رزرو آنلاین
+        © ۱۴۰۵ سولوپورتال · سامانه رزرو آنلاین نوبت
       </footer>
     </div>
   );

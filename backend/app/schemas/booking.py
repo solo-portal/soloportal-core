@@ -46,6 +46,17 @@ class BookingMeetingLinkUpdate(BaseModel):
         return _validate_meeting_link(v)
 
 
+def normalize_tracking_code_key(code: str) -> str:
+    """نرمال‌سازی کد پیگیری برای مقایسه بدون حساسیت به حروف کوچک/بزرگ، فاصله و خط تیره."""
+    return (
+        code.translate(_PERSIAN_DIGITS)
+        .strip()
+        .upper()
+        .replace(" ", "")
+        .replace("-", "")
+    )
+
+
 class BookingPaymentRequest(BaseModel):
     tracking_code: str | None = Field(default=None, max_length=100)
     payment_method: str | None = Field(default="CARD_TO_CARD", max_length=50)

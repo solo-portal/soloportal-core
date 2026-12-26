@@ -1,7 +1,7 @@
 from datetime import date, datetime, time, timezone
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.schemas.service import ServiceRead
+from app.schemas.service import ServicePublicRead
 
 
 class TimeSlotBase(BaseModel):
@@ -21,7 +21,7 @@ class TimeSlotBase(BaseModel):
             else self.end_time.astimezone(timezone.utc)
         )
         if self.end_time <= self.start_time:
-            raise ValueError("end_time must be after start_time")
+            raise ValueError("ساعت پایان باید بعد از ساعت شروع باشد.")
         return self
 
 
@@ -30,11 +30,12 @@ class TimeSlotCreate(TimeSlotBase):
 
 
 class HostSummary(BaseModel):
+    """خلاصه سبک میزبان بدون ارسال تصاویر حجیم در لیست بازه‌های زمانی."""
+
     id: int
     full_name: str
     slug: str
     headline: str | None = None
-    avatar_url: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -45,7 +46,7 @@ class TimeSlotRead(TimeSlotBase):
     service_id: int
     is_booked: bool
     created_at: datetime
-    service: ServiceRead | None = None
+    service: ServicePublicRead | None = None
     user: HostSummary | None = None
 
     model_config = ConfigDict(from_attributes=True)
@@ -64,13 +65,13 @@ class TimeSlotBulkCreate(BaseModel):
     @model_validator(mode="after")
     def validate_bulk_range(self) -> "TimeSlotBulkCreate":
         if self.end_date < self.start_date:
-            raise ValueError("end_date must be on or after start_date")
+            raise ValueError("تاریخ پایان باید برابر یا بعد از تاریخ شروع باشد.")
         if (self.end_date - self.start_date).days > 60:
-            raise ValueError("Date range cannot exceed 60 days")
+            raise ValueError("بازه ساخت خودکار نمی‌تواند بیشتر از ۶۰ روز باشد.")
         if self.daily_end_time <= self.daily_start_time:
-            raise ValueError("daily_end_time must be after daily_start_time")
+            raise ValueError("ساعت پایان روزانه باید بعد از ساعت شروع باشد.")
         if any(day < 0 or day > 6 for day in self.weekdays):
-            raise ValueError("weekdays must be integers between 0 (Mon) and 6 (Sun)")
+            raise ValueError("روزهای هفته انتخاب‌شده معتبر نیستند.")
         return self
 
 

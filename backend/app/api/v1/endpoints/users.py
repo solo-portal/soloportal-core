@@ -1,13 +1,12 @@
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.config import settings
 from app.core.deps import get_client_ip, get_current_user, get_optional_current_user
 from app.core.rate_limit import rate_limiter
-from app.services.audit import log_audit_event
-from app.services.otp import issue_otp
 from app.crud.service import (
     create_user_service,
     delete_service,
@@ -15,6 +14,7 @@ from app.crud.service import (
     update_service,
 )
 from app.crud.time_slot import (
+    MAX_BULK_SLOTS_PER_REQUEST,
     create_bulk_time_slots,
     create_user_time_slot,
     delete_time_slot,
@@ -44,6 +44,8 @@ from app.schemas.time_slot import (
     TimeSlotRead,
 )
 from app.schemas.user import UserCreate, UserDirectoryRead, UserPublicRead, UserRead, UserUpdate
+from app.services.audit import log_audit_event
+from app.services.otp import issue_otp, verify_otp
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -53,48 +55,90 @@ def list_or_search_users(
     q: str | None = None,
     db: Session = Depends(get_db),
 ):
-    """جستجو و دریافت لیست متخصصان فعال به همراه آمار خدمات و وقت‌های آزاد."""
+    """جستجو و دریافت فهرست متخصصان فعال به همراه آمار خدمات و وقت‌های آزاد."""
     return search_users_with_stats(db, query=q)
 
 
 @router.post("", response_model=UserRead, status_code=status.HTTP_201_CREATED)
-def register_user(user_in: UserCreate, request: Request, db: Session = Depends(get_db)):
+def register_user(
+    user_in: UserCreate,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     ip = get_client_ip(request)
-    rate_limiter.check(f"register:ip:{ip}", max_requests=20, window_seconds=300)
+    normalized_email = str(user_in.email).lower().strip()
+    normalized_slug = user_in.slug.lower().strip()
 
-    if get_user_by_email(db, email=str(user_in.email).lower().strip()):
+    if settings.is_production:
+        rate_limiter.check(f"register:ip:{ip}", max_requests=5, window_seconds=3600)
+    else:
+        rate_limiter.check(f"register:ip:{ip}", max_requests=20, window_seconds=300)
+
+    if get_user_by_email(db, email=normalized_email):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="User with this email already exists.",
+            detail="حساب کاربری دیگری با این نشانی ایمیل ثبت شده است.",
         )
 
-    if get_user_by_slug(db, slug=user_in.slug.lower().strip()):
+    if get_user_by_slug(db, slug=normalized_slug):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="User with this slug already exists.",
+            detail="این شناسه صفحه اختصاصی قبلاً انتخاب شده است.",
         )
+
+    # در محیط واقعی (Production) ساخت حساب مستقیم بدون کد تایید ایمیل مسدود است تا از ساخت حساب‌های جعلی جلوگیری شود
+    verified_on_create = False
+    if settings.is_production:
+        if not user_in.verification_code or not user_in.verification_code.strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="برای ثبت‌نام لازم است ابتدا کد تایید ۶ رقمی ارسال‌شده به ایمیل خود را وارد کنید.",
+            )
+        verify_otp(
+            db,
+            email=normalized_email,
+            purpose="register_verify",
+            code=user_in.verification_code.strip(),
+        )
+        verified_on_create = True
+    elif user_in.verification_code and user_in.verification_code.strip():
+        verify_otp(
+            db,
+            email=normalized_email,
+            purpose="register_verify",
+            code=user_in.verification_code.strip(),
+        )
+        verified_on_create = True
 
     try:
-        user = create_user(db, user_in=user_in)
+        user = create_user(db, user_in=user_in, is_email_verified=verified_on_create)
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="User with this email or slug already exists.",
+            detail="این نشانی ایمیل یا شناسه صفحه اختصاصی قبلاً ثبت شده است.",
         ) from exc
 
-    # صدور کد تایید ایمیل (OTP) در پس‌زمینه ثبت‌نام بدون مسدود کردن پاسخ ثبت‌نام
-    try:
-        issue_otp(db, email=user.email, purpose="email_verify", enforce_cooldown=False)
-    except Exception:
-        pass
+    if not verified_on_create:
+        try:
+            issue_otp(
+                db,
+                email=user.email,
+                purpose="email_verify",
+                enforce_cooldown=False,
+                background_tasks=background_tasks,
+            )
+        except Exception:
+            pass
+
     log_audit_event(
         db,
         actor_id=user.id,
         action="user.registered",
         entity_type="user",
         entity_id=user.id,
-        details={"slug": user.slug, "role": user.role},
+        details={"slug": user.slug, "role": user.role, "verified": verified_on_create},
         ip_address=ip,
     )
     return user
@@ -106,14 +150,14 @@ def update_my_profile(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """ویرایش پروفایل کاربر لاگین‌شده (نام، عنوان تخصصی، بیوگرافی، اسلاگ و شماره تماس)."""
+    """ویرایش پروفایل کاربر لاگین‌شده."""
     if user_in.slug is not None:
         normalized_slug = user_in.slug.lower().strip()
         existing = get_user_by_slug(db, slug=normalized_slug)
         if existing and existing.id != current_user.id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="User with this slug already exists.",
+                detail="این شناسه صفحه اختصاصی قبلاً توسط کاربر دیگری انتخاب شده است.",
             )
     try:
         return update_user(db, user=current_user, user_in=user_in)
@@ -121,7 +165,7 @@ def update_my_profile(
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="User with this slug already exists.",
+            detail="این شناسه صفحه اختصاصی قبلاً انتخاب شده است.",
         ) from exc
 
 
@@ -131,7 +175,7 @@ def read_user_profile(slug: str, db: Session = Depends(get_db)):
     if not user or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found.",
+            detail="صفحه متخصص مورد نظر یافت نشد.",
         )
     return user
 
@@ -148,15 +192,15 @@ def create_service_for_user(
     current_user: User = Depends(get_current_user),
 ):
     user = get_user_by_slug(db, slug=slug.lower().strip())
-    if not user:
+    if not user or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found.",
+            detail="کاربر مورد نظر یافت نشد.",
         )
     if user.id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not enough permissions to add service to this profile.",
+            detail="شما مجوز افزودن خدمت به این صفحه را ندارید.",
         )
     return create_user_service(db, user_id=user.id, service_in=service_in)
 
@@ -169,17 +213,25 @@ def list_user_services(
     current_user: User | None = Depends(get_optional_current_user),
 ):
     user = get_user_by_slug(db, slug=slug.lower().strip())
-    if not user:
+    if not user or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found.",
+            detail="کاربر مورد نظر یافت نشد.",
         )
-    if include_inactive and (current_user is None or current_user.id != user.id):
+    is_owner = current_user is not None and current_user.id == user.id
+    if include_inactive and not is_owner:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not enough permissions to view inactive services.",
+            detail="شما مجوز مشاهده خدمات متوقف‌شده این صفحه را ندارید.",
         )
-    return get_services_by_user_id(db, user_id=user.id, only_active=not include_inactive)
+    services = get_services_by_user_id(db, user_id=user.id, only_active=not include_inactive)
+    if is_owner:
+        return services
+    # حفظ محرمانگی لینک جلسه آنلاین: لینک خصوصی جلسه فقط پس از رزرو و پرداخت قطعی در اختیار مراجع قرار می‌گیرد
+    return [
+        ServiceRead.model_validate(s).model_copy(update={"meeting_link": None})
+        for s in services
+    ]
 
 
 @router.post(
@@ -194,53 +246,49 @@ def create_slot_for_user(
     current_user: User = Depends(get_current_user),
 ):
     user = get_user_by_slug(db, slug=slug.lower().strip())
-    if not user:
+    if not user or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found.",
+            detail="کاربر مورد نظر یافت نشد.",
         )
     if user.id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not enough permissions to add time slots to this profile.",
+            detail="شما مجوز افزودن بازه زمانی به این صفحه را ندارید.",
         )
 
-    # 1. بررسی وجود سرویس و تعلق آن به همین فریلنسر
     service = db.get(Service, slot_in.service_id)
     if not service or service.user_id != user.id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Service not found or does not belong to this user.",
+            detail="خدمت انتخاب‌شده یافت نشد یا متعلق به شما نیست.",
         )
     if not service.is_active:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot create a time slot for an inactive service.",
+            detail="امکان تعریف بازه زمانی برای خدمت متوقف‌شده وجود ندارد. ابتدا خدمت را فعال کنید.",
         )
 
-    # 2. اعتبارسنجی گذشته نبودن زمان شروع اسلات
     if ensure_utc(slot_in.start_time) <= datetime.now(timezone.utc):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="نمی‌توانید بازه زمانی را در تاریخ یا ساعت گذشته ثبت کنید.",
         )
 
-    # 3. اعتبارسنجی همخوانی دقیق مدت زمان اسلات با مدت زمان سرویس
     expected_delta = timedelta(minutes=service.duration_minutes)
     actual_delta = slot_in.end_time - slot_in.start_time
     if actual_delta != expected_delta:
         slot_duration = int(actual_delta.total_seconds() // 60)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Slot duration ({slot_duration} minutes) does not match service duration ({service.duration_minutes} minutes).",
+            detail=f"مدت بازه زمانی ({slot_duration} دقیقه) با مدت خدمت ({service.duration_minutes} دقیقه) همخوانی ندارد.",
         )
 
-    # 3. قفل سطری روی کاربر جهت جلوگیری از ثبت همزمان دو اسلات هم‌پوشان در کلیک‌های سریع
     db.scalar(select(User).where(User.id == user.id).with_for_update())
     if has_overlapping_slot(db, user.id, slot_in.start_time, slot_in.end_time):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="This time slot overlaps with an existing slot.",
+            detail="این بازه زمانی با یکی از ساعات ثبت‌شده قبلی تداخل دارد.",
         )
 
     return create_user_time_slot(db, user_id=user.id, slot_in=slot_in)
@@ -258,36 +306,49 @@ def create_bulk_slots_for_user(
     current_user: User = Depends(get_current_user),
 ):
     """ساخت دسته‌ای و تکرارشونده بازه‌های زمانی بر اساس برنامه هفتگی و خدمت انتخابی."""
+    rate_limiter.check(f"bulk_slots:user:{current_user.id}", max_requests=15, window_seconds=300)
+
     user = get_user_by_slug(db, slug=slug.lower().strip())
-    if not user:
+    if not user or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found.",
+            detail="کاربر مورد نظر یافت نشد.",
         )
     if user.id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not enough permissions to add time slots to this profile.",
+            detail="شما مجوز افزودن بازه زمانی به این صفحه را ندارید.",
         )
 
     service = db.get(Service, bulk_in.service_id)
     if not service or service.user_id != user.id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Service not found or does not belong to this user.",
+            detail="خدمت انتخاب‌شده یافت نشد یا متعلق به شما نیست.",
         )
     if not service.is_active:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot create time slots for an inactive service.",
+            detail="امکان تعریف بازه زمانی برای خدمت متوقف‌شده وجود ندارد.",
         )
 
-    created_slots, skipped_overlap, skipped_past = create_bulk_time_slots(
-        db,
-        user_id=user.id,
-        duration_minutes=service.duration_minutes,
-        bulk_in=bulk_in,
-    )
+    # قفل سطری روی کاربر جهت جلوگیری از تداخل در ساخت همزمان بازه‌ها
+    db.scalar(select(User).where(User.id == user.id).with_for_update())
+    try:
+        created_slots, skipped_overlap, skipped_past = create_bulk_time_slots(
+            db,
+            user_id=user.id,
+            duration_minutes=service.duration_minutes,
+            bulk_in=bulk_in,
+        )
+    except ValueError as exc:
+        if str(exc) == "BULK_SLOT_LIMIT_EXCEEDED":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"در هر مرحله حداکثر {MAX_BULK_SLOTS_PER_REQUEST} بازه زمانی قابل ایجاد است. لطفاً بازه تاریخ کوتاه‌تری انتخاب کنید.",
+            ) from exc
+        raise
+
     return {
         "created_count": len(created_slots),
         "skipped_overlap_count": skipped_overlap,
@@ -305,15 +366,15 @@ def list_user_available_slots(
     current_user: User | None = Depends(get_optional_current_user),
 ):
     user = get_user_by_slug(db, slug=slug.lower().strip())
-    if not user:
+    if not user or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found.",
+            detail="کاربر مورد نظر یافت نشد.",
         )
     if not only_available and (current_user is None or current_user.id != user.id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not enough permissions to view all time slots.",
+            detail="شما مجوز مشاهده تمام بازه‌های زمانی این صفحه را ندارید.",
         )
     return get_available_slots_by_user_id(
         db, user_id=user.id, service_id=service_id, only_available=only_available
@@ -329,16 +390,16 @@ def update_user_service(
     current_user: User = Depends(get_current_user),
 ):
     user = get_user_by_slug(db, slug=slug.lower().strip())
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    if not user or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="کاربر مورد نظر یافت نشد.")
     if user.id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not enough permissions to update this service.",
+            detail="شما مجوز ویرایش این خدمت را ندارید.",
         )
     service = db.get(Service, service_id)
     if not service or service.user_id != user.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Service not found.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="خدمت مورد نظر یافت نشد.")
     return update_service(db, service=service, service_in=service_in)
 
 
@@ -350,16 +411,16 @@ def delete_user_service(
     current_user: User = Depends(get_current_user),
 ):
     user = get_user_by_slug(db, slug=slug.lower().strip())
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    if not user or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="کاربر مورد نظر یافت نشد.")
     if user.id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not enough permissions to delete this service.",
+            detail="شما مجوز حذف این خدمت را ندارید.",
         )
-    service = db.get(Service, service_id)
+    service = db.scalar(select(Service).where(Service.id == service_id).with_for_update())
     if not service or service.user_id != user.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Service not found.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="خدمت مورد نظر یافت نشد.")
 
     any_booking_history = db.scalar(
         select(Booking.id).where(Booking.service_id == service.id).limit(1)
@@ -377,7 +438,7 @@ def delete_user_service(
         )
 
     delete_service(db, service=service)
-    return {"message": "Service deleted successfully."}
+    return {"message": "خدمت با موفقیت حذف شد."}
 
 
 @router.delete("/{slug}/slots/expired", status_code=status.HTTP_200_OK)
@@ -388,20 +449,24 @@ def delete_expired_user_slots(
 ):
     """حذف یک‌جای بازه‌های زمانی منقضی‌شده و رزرو نشده (با حفظ بازه‌های دارای تاریخچه رزرو)."""
     user = get_user_by_slug(db, slug=slug.lower().strip())
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    if not user or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="کاربر مورد نظر یافت نشد.")
     if user.id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not enough permissions to delete expired time slots.",
+            detail="شما مجوز پاکسازی ساعات این صفحه را ندارید.",
         )
 
     now = datetime.now(timezone.utc)
-    stmt = select(TimeSlot).where(
-        TimeSlot.user_id == user.id,
-        TimeSlot.is_booked.is_(False),
-        TimeSlot.start_time <= now,
-        ~TimeSlot.bookings.any(),
+    stmt = (
+        select(TimeSlot)
+        .where(
+            TimeSlot.user_id == user.id,
+            TimeSlot.is_booked.is_(False),
+            TimeSlot.start_time <= now,
+            ~TimeSlot.bookings.any(),
+        )
+        .with_for_update(skip_locked=True)
     )
     expired_slots = list(db.scalars(stmt).all())
     deleted_ids = [s.id for s in expired_slots]
@@ -424,20 +489,20 @@ def delete_user_slot(
     current_user: User = Depends(get_current_user),
 ):
     user = get_user_by_slug(db, slug=slug.lower().strip())
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    if not user or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="کاربر مورد نظر یافت نشد.")
     if user.id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not enough permissions to delete this time slot.",
+            detail="شما مجوز حذف این بازه زمانی را ندارید.",
         )
-    slot = db.get(TimeSlot, slot_id)
+    slot = db.scalar(select(TimeSlot).where(TimeSlot.id == slot_id).with_for_update())
     if not slot or slot.user_id != user.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Time slot not found.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="بازه زمانی مورد نظر یافت نشد.")
     if slot.is_booked:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot delete a time slot that is already booked.",
+            detail="بازه زمانی رزروشده قابل حذف نیست.",
         )
     has_booking_history = db.scalar(
         select(Booking.id).where(Booking.slot_id == slot.id).limit(1)
@@ -448,15 +513,15 @@ def delete_user_slot(
             detail="امکان حذف بازه‌ای که دارای سابقه رزرو است وجود ندارد (برای حفظ تاریخچه رزروها).",
         )
     delete_time_slot(db, slot=slot)
-    return {"message": "Time slot deleted successfully."}
+    return {"message": "بازه زمانی با موفقیت حذف شد."}
 
 
 @router.get("/{slug}/reviews", response_model=ReviewSummaryResponse)
 def list_user_reviews(slug: str, db: Session = Depends(get_db)):
-    """دریافت میانگین امتیاز و لیست نظرات ثبت‌شده برای یک متخصص."""
+    """دریافت میانگین امتیاز و فهرست نظرات ثبت‌شده برای یک متخصص."""
     user = get_user_by_slug(db, slug=slug.lower().strip())
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    if not user or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="متخصص مورد نظر یافت نشد.")
 
     stmt = (
         select(Review)

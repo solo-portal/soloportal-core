@@ -6,7 +6,7 @@ A lightweight, streamlined booking and scheduling platform designed for freelanc
 
 🔗 **لینک پیش‌نمونه کلیک‌پذیر (Clickable Prototype در Figma):** [مشاهده پروتوتایپ تعاملی در Figma (نسخه بهینه‌شده موبایل و دسکتاپ)](https://www.figma.com/design/KiIDug8Ka6tQ4Zu3ZrCfv4?node-id=19-3&autoplay-code-preview=19-3)  
 🔗 **لینک اجرای محلی پیش‌نمونه (Local Interactive Prototype):** `http://localhost:3000/prototype` (یا باز کردن مستقیم فایل `frontend/public/prototype/index.html` در مرورگر)  
-🔗 **لینک نسخه مستقر شده (Live Demo - HTTPS):** `[در فاز نهایی قرار می‌گیرد]`
+🔗 **لینک نسخه مستقر شده (Live Demo - HTTPS):** [https://timeeno.ir](https://timeeno.ir) *(وضعیت سلامت سرویس و دیتابیس: [https://timeeno.ir/api/health](https://timeeno.ir/api/health))*
 
 ---
 
@@ -328,18 +328,20 @@ erDiagram
 
 ---
 
-## 🌐 ۶. طرح استقرار آنلاین و محدودیت‌ها (Deployment & Hosting Plan — Runflare)
+## 🌐 ۶. معماری استقرار آنلاین، هزینه‌ها و محدودیت‌ها (Live Deployment — Runflare)
 
-محصول نهایی به صورت آنلاین و تحت پروتکل امن **HTTPS** روی پلتفرم ابری ایرانی **رانفلر (Runflare)** و دامنه اختصاصی پروژه مستقر می‌شود تا بدون محدودیت تحریم/فیلترینگ و با شبکه داخلی امن در دسترس کاربران باشد:
-* **پایگاه داده (PostgreSQL):** سرویس مدیریت‌شده **PostgreSQL روی Runflare** با ارتباط در شبکه داخلی (بدون نیاز به باز کردن پورت عمومی دیتابیس).
-* **بک‌اند (FastAPI + Docker):** سرویس ابری Docker روی **Runflare** با فایل آماده `backend/Dockerfile` که هنگام اجرا ابتدا مایگریشن‌های `alembic upgrade head` را اعمال کرده و سپس `uvicorn` را روی `0.0.0.0:$PORT` با `--proxy-headers` بالا می‌آورد.
-* **فرانت‌اند (Next.js Standalone + Docker):** سرویس ابری Docker (یا Node.js) روی **Runflare** با فایل آماده `frontend/Dockerfile` و خروجی بهینه `output: "standalone"`. تمامی درخواست‌های `/api/*` از طریق Route Handler پویا در `frontend/app/api/[...path]/route.ts` در **زمان اجرا (Runtime)** به شبکه داخلی بک‌اند (`BACKEND_INTERNAL_URL`) پروکسی می‌شوند تا کوکی‌های امن **`HttpOnly; SameSite=Lax`** تحت HTTPS بدون مشکل Cross-Site کار کنند.
-* **توجیه هزینه‌ها و محدودیت‌ها:** استفاده از پلن اقتصادی/ساعتی Runflare برای پروژه دانشگاهی و MVP اولیه هزینه‌ای بسیار پایین دارد و چالش تحریم، Cold Start سی‌ثانیه‌ای سرویس‌های رایگان خارجی و اتصال به دامنه `.ir` را کاملاً برطرف می‌کند.
+محصول نهایی هم‌اکنون به صورت زنده و تحت پروتکل امن **HTTPS** روی پلتفرم ابری ایرانی **رانفلر (Runflare — دیتاسنتر Respina IRAN)** و دامنه اختصاصی **[https://timeeno.ir](https://timeeno.ir)** با استقرار خودکار از گیت‌هاب (CI/CD) مستقر است:
 
-### گام‌های استقرار آنلاین روی رانفلر (Runflare Deployment Steps)
-1. **پایگاه داده (PostgreSQL):** در پنل Runflare یک دیتابیس PostgreSQL بسازید و رشته اتصال داخلی آن (`DATABASE_URL` یا `DATABASE_HOST/PORT/NAME/USER/PASSWORD`) را یادداشت کنید.
-2. **بک‌اند (`backend`):** یک سرویس Docker جدید روی Runflare (پورت داخلی `8000`) از پوشه `backend` بسازید و متغیرهای `ENVIRONMENT=production`، `DATABASE_URL`، `SECRET_KEY` (حداقل ۳۲ کاراکتر تصادفی)، `CORS_ORIGINS` (آدرس HTTPS دامنه فرانت‌اند)، `ADMIN_EMAILS` و در صورت تمایل `SMTP_*` را بر اساس `backend/.env.example` ست کنید. سلامت سرویس و دیتابیس روی `/api/health` تایید می‌شود.
-3. **فرانت‌اند (`frontend`):** یک سرویس Docker جدید روی Runflare (پورت داخلی `3000`) از پوشه `frontend` بسازید، متغیر `BACKEND_INTERNAL_URL` را برابر آدرس داخلی سرویس بک‌اند (مثلاً `http://<backend-service-name>:8000`) قرار دهید و دامنه اختصاصی خود را با **SSL (HTTPS) رایگان Runflare** متصل کنید.
+* **پایگاه داده (`timeeno-db` — PostgreSQL 17.4):** سرویس مدیریت‌شده PostgreSQL روی شبکه خصوصی داخلی کلاستر (`ClusterIP` بدون دسترسی مستقیم از اینترنت) — منابع: `256 MB RAM` / `0.25 GHz CPU` / `1 GB Storage`.
+* **بک‌اند (`timeeno-api` — FastAPI + Docker):** سرویس ابری Docker با فایل ریشه `Dockerfile.backend` (پورت داخلی `8000`، شبکه خصوصی `ClusterIP` بدون نیاز به افشای مستقیم روی اینترنت). هنگام اجرا ابتدا هر ۱۹ مایگریشن `alembic upgrade head` را اعمال کرده و سپس `uvicorn` را با `--proxy-headers` بالا می‌آورد — منابع: `512 MB RAM` / `0.25 GHz CPU` / `1 GB Storage`.
+* **فرانت‌اند (`timeeno-web` — Next.js 16 Standalone + Docker):** سرویس ابری Docker با فایل ریشه `Dockerfile.frontend` (پورت داخلی `3000`، خروجی سبک `output: "standalone"`). تنها دروازه عمومی سامانه روی **`https://timeeno.ir`** با گواهی رایگان **Let's Encrypt SSL** است. تمام درخواست‌های `/api/*` از طریق Route Handler پویا در `frontend/app/api/[...path]/route.ts` در **زمان اجرا (Runtime)** روی شبکه خصوصی به `BACKEND_INTERNAL_URL` پروکسی می‌شوند تا کوکی‌های امن **`HttpOnly; Secure; SameSite=Lax`** به صورت First-Party عمل کنند — منابع: `768 MB RAM` / `0.25 GHz CPU` / `1 GB Storage`.
+* **سرویس ایمیل واقعی (`noreply@timeeno.ir`):** سرویس ایمیل اختصاصی روی `smtp-ir-01.runflare.com` با رکوردهای DNS (SPF و MX) برای ارسال واقعی کدهای تایید ثبت‌نام، ورود با ایمیل، بازیابی رمز عبور و اعلان‌های رزرو/تسویه.
+* **توجیه هزینه‌ها و محدودیت‌ها:** کل پلن ۳ آیتمه پروژه (`1.5 GB RAM` + `0.75 GHz CPU` + `3 GB Storage` + `60 GB ترافیک رایگان`) با مدل پرداخت ساعتی رانفلر حدود **۶۶۰ هزار تومان در ماه (~۲۲ هزار تومان در روز)** هزینه دارد و بدون Cold Start و بدون محدودیت تحریم/فیلترینگ روی دامنه `.ir` سرویس می‌دهد. محدودیت فعلی در ترافیک بسیار بالا، In-Memory بودن Rate Limiter در یک Worker واحد است که در مقیاس بزرگ‌تر به سادگی با Redis جایگزین می‌شود.
+
+### گام‌های بازتولید استقرار روی رانفلر (Runflare Deployment Steps)
+1. **پایگاه داده (`timeeno-db`):** ساخت دیتابیس PostgreSQL 17.4 و کپی رشته اتصال داخلی (`uri (internal)`).
+2. **بک‌اند (`timeeno-api`):** ساخت سرویس Docker (پورت `8000`)، اتصال به مخزن GitHub با فایل `Dockerfile.backend` و تنظیم متغیرهای محیطی `ENVIRONMENT=production`، `DATABASE_URL`، `SECRET_KEY`، `CORS_ORIGINS=https://timeeno.ir,https://www.timeeno.ir`، `ADMIN_EMAILS`، `COOKIE_SECURE=true`، `COOKIE_SAMESITE=lax` و متغیرهای `SMTP_*` (`smtp-ir-01.runflare.com`).
+3. **فرانت‌اند (`timeeno-web`):** ساخت سرویس Docker (پورت `3000`)، اتصال به مخزن GitHub با فایل `Dockerfile.frontend`، تنظیم `BACKEND_INTERNAL_URL` برابر آدرس شبکه خصوصی `timeeno-api` و اتصال دامنه `timeeno.ir` همراه با گواهی رایگان **SSL (HTTPS)**.
 
 ---
 
@@ -405,10 +407,8 @@ npm run dev
 
 > *تمامی اعضای تیم در تحلیل نیازمندی‌ها، نگارش داستان‌های کاربر (MoSCoW)، طراحی دیاگرام‌های معماری و UML، یکپارچه‌سازی لایه‌ها و تست سرتاسری (E2E) سیستم مشارکت فعال و مشترک دارند.*
 
-### 📌 وضعیت فعلی و برنامه فاز پایانی (ارائه سوم — نسخه تولیدی کامل)
-* **تکمیل‌شده در فاز ۳ (آماده استقرار HTTPS):**
-  - **IAM و امنیت پروداکشن:** مهاجرت کامل نشست‌ها از `localStorage` به **`HttpOnly Cookie` + چرخش `Refresh Token`** (از طریق Proxy هم‌دامنه Next.js)، خروج واقعی در سرور (`POST /auth/logout` و `logout-all` با ابطال فوری توکن از طریق `token_version`)، **کد یک‌بارمصرف `Email OTP`** (تایید ایمیل، ورود بدون رمز عبور و بازیابی رمز عبور)، نقش‌های **`RBAC` (`user`/`admin`)**، `Rate Limiting (429)`، هدرهای امنیتی HTTP، بررسی قدرت رمز عبور و مسدودسازی `SVG XSS`.
-  - **چرخه کامل مالی، زمان‌بندی و عملیات:** مهلت ۱۵ دقیقه‌ای پرداخت (`expires_at` با Lazy Expiration و شمارشگر زنده)، تثبیت قیمت لحظه رزرو (`price_snapshot`)، دکمه **ثبت انجام جلسه (`COMPLETED`)**، **جابه‌جایی زمان نوبت (`Reschedule`)** با قفل بدون Deadlock و سقف ضدسوءاستفاده، **خروجی تقویم `.ics` و Google Calendar**، توقف موقت خدمت (`is_active`) با حفاظت از تاریخچه، تاریخچه CRM مشتریان، اعلان‌های کلیکی، مرتب‌سازی دایرکتوری بر اساس امتیاز و **کنسول مدیریت و تسویه امانی `/admin`** (`PAID_HELD → RELEASED` و `REFUND_PENDING → REFUNDED` + لاگ ممیزی `AuditLog`).
-  - **تضمین کیفیت و آماده دیپلوی:** ۲۰ تست خودکار پاس‌شده (شامل تست همزمانی واقعی ۵ ترد موازی روی PostgreSQL)، بیلد تمیز فرانت (`11/11` صفحه + صفحات اختصاصی `404` و `Error Boundary` + خروجی `standalone` و پروکسی Runtime `/api/[...path]`)، فایل‌های استقرار `backend/Dockerfile` و `frontend/Dockerfile` آماده برای **Runflare** و پینگ واقعی دیتابیس در `/api/health`.
-* **گام نهایی برای ارائه سوم (۵–۶ بهمن ۱۴۰۵):**
-  - استقرار روی **Runflare** (دیتابیس PostgreSQL + بک‌اند Docker + فرانت‌اند Docker)، اتصال دامنه اختصاصی با **HTTPS**، تنظیم SMTP واقعی برای تحویل آنی ایمیل‌های OTP و ثبت لینک نسخه زنده در ابتدای همین فایل.
+### 📌 وضعیت فعلی (ارائه سوم — نسخه تولیدی مستقر روی HTTPS)
+* **تکمیل‌شده و مستقر روی [https://timeeno.ir](https://timeeno.ir):**
+  - **IAM، ضداسپم و امنیت پروداکشن:** ثبت‌نام ۲ مرحله‌ای با **تایید الزامی ایمیل پیش از ایجاد حساب** (`/auth/register/request-code` و `/register/complete`)، مسدودسازی ایمیل‌های موقت/جعلی و بررسی رکورد DNS MX در Production، مسدودسازی شناسه‌های رزروشده، نشست‌های `HttpOnly; Secure` + چرخش قفل‌شده `Refresh Token`، خروج واقعی در سرور (`token_version`)، ورود سریع با کد ایمیل، بازیابی رمز عبور، `Rate Limiting` مقاوم در برابر جعل `X-Forwarded-For`، کنترل نقش `RBAC` و هدرهای امنیتی شامل `HSTS`.
+  - **حفاظت منطقی، مالی و تجربه کاربری در سطح Calendly:** جلوگیری از قفل کردن تقویم (حداکثر ۲ نوبت معلق هم‌زمان)، جلوگیری از تداخل تقویم مراجع، محرمانگی کامل لینک جلسه تا پیش از پرداخت، قفل اتمی یکتایی کد پیگیری بانکی حتی پس از لغو، محافظت از کارت بازگشت وجه مراجع، بستن راه دور زدن جریمه ۵۰٪ با جابه‌جایی زیر ۲۴ ساعت، انتخاب روز افقی و دسته‌بندی ساعات (صبح/ظهر/عصر)، شمارنده زمان‌های آزاد روی هر خدمت، افزودن سریع به تقویم گوگل و `.ics` (`@timeeno.ir`) و کنسول مدیریت `/admin` با طراحی کامل موبایل و حالت روشن/تیره.
+  - **تضمین کیفیت و استقرار واقعی:** **۲۳ تست خودکار پاس‌شده** (شامل تست همزمانی ۵ ترد موازی، تست ثبت‌نام ۲ مرحله‌ای، تست ضداسپم و تست محرمانگی لینک جلسه)، بیلد تمیز فرانت (`output: "standalone"`)، استقرار زنده HTTPS روی **Runflare** با Auto-Deploy از GitHub و ارسال واقعی ایمیل از **`noreply@timeeno.ir`**.

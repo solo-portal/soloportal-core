@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta, timezone
-from fastapi import HTTPException, status
+from fastapi import BackgroundTasks, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -12,8 +12,9 @@ from app.services.notifications import send_email_safe
 MAX_OTP_ATTEMPTS = 5
 
 _PURPOSE_SUBJECTS = {
-    "email_verify": "کد تایید ایمیل در سولوپورتال",
-    "login_otp": "کد ورود یک‌بارمصرف سولوپورتال",
+    "register_verify": "کد تایید ثبت‌نام در سولوپورتال",
+    "email_verify": "کد تایید نشانی ایمیل در سولوپورتال",
+    "login_otp": "کد ورود به حساب کاربری سولوپورتال",
     "password_reset": "کد بازیابی رمز عبور در سولوپورتال",
 }
 
@@ -24,12 +25,13 @@ def issue_otp(
     email: str,
     purpose: str,
     enforce_cooldown: bool = True,
+    background_tasks: BackgroundTasks | None = None,
 ) -> tuple[str, datetime]:
-    """صدور کد ۶ رقمی OTP، ابطال کدهای قبلی همان هدف و ارسال از طریق SMTP/لاگ."""
+    """صدور کد تایید ۶ رقمی یک‌بارمصرف، ابطال کدهای قبلی همان هدف و ارسال ایمیل."""
     normalized_email = email.lower().strip()
     now = datetime.now(timezone.utc)
 
-    # بررسی فاصله مجاز بین دو درخواست ارسال مجدد (Cooldown)
+    # بررسی فاصله مجاز بین دو درخواست ارسال مجدد
     if enforce_cooldown and settings.OTP_RESEND_COOLDOWN_SECONDS > 0:
         recent = db.scalar(
             select(OTPCode)
@@ -83,12 +85,15 @@ def issue_otp(
         f"این کد تا {settings.OTP_EXPIRE_MINUTES} دقیقه معتبر است و فقط یک بار قابل استفاده می‌باشد.\n"
         "اگر این درخواست از سوی شما نبوده است، این پیام را نادیده بگیرید."
     )
-    send_email_safe(normalized_email, subject, body)
+    if background_tasks is not None:
+        background_tasks.add_task(send_email_safe, normalized_email, subject, body)
+    else:
+        send_email_safe(normalized_email, subject, body)
     return raw_code, expires_at
 
 
 def verify_otp(db: Session, *, email: str, purpose: str, code: str) -> None:
-    """اعتبارسنجی کد OTP با بررسی انقضا، تعداد تلاش و مقایسه زمان‌ثابت."""
+    """اعتبارسنجی کد تایید با بررسی انقضا، تعداد تلاش و مقایسه امن."""
     normalized_email = email.lower().strip()
     now = datetime.now(timezone.utc)
 
@@ -101,11 +106,12 @@ def verify_otp(db: Session, *, email: str, purpose: str, code: str) -> None:
         )
         .order_by(OTPCode.created_at.desc())
         .limit(1)
+        .with_for_update()
     )
     if otp_row is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="کد تایید معتبری یافت نشد یا قبلاً استفاده شده است.",
+            detail="کد تایید معتبری یافت نشد یا قبلاً استفاده شده است. لطفاً کد جدید درخواست کنید.",
         )
 
     if ensure_utc(otp_row.expires_at) <= now:

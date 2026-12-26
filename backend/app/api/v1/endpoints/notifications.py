@@ -47,7 +47,7 @@ def mark_notification_as_read(
     if not notif or notif.user_id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Notification not found.",
+            detail="اعلان مورد نظر یافت نشد.",
         )
     notif.is_read = True
     db.add(notif)
@@ -68,4 +68,4 @@ def mark_all_notifications_as_read(
         .values(is_read=True)
     )
     db.commit()
-    return {"message": "All notifications marked as read."}
+    return {"message": "تمام اعلان‌ها خوانده‌شده علامت‌گذاری شدند."}

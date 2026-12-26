@@ -28,10 +28,13 @@ async function proxyToBackend(
     if (val) forwardHeaders.set(name, val);
   }
 
-  const forwardedFor =
-    request.headers.get("x-forwarded-for") || request.headers.get("x-real-ip");
+  const forwardedFor = request.headers.get("x-forwarded-for");
   if (forwardedFor) {
     forwardHeaders.set("x-forwarded-for", forwardedFor);
+  }
+  const realIp = request.headers.get("x-real-ip");
+  if (realIp) {
+    forwardHeaders.set("x-real-ip", realIp);
   }
 
   const method = request.method.toUpperCase();
@@ -49,7 +52,7 @@ async function proxyToBackend(
     });
   } catch {
     return NextResponse.json(
-      { detail: "امکان برقراری ارتباط با سرور بک‌اند وجود ندارد." },
+      { detail: "امکان برقراری ارتباط با سرور وجود ندارد. لطفاً چند لحظه بعد دوباره تلاش کنید." },
       { status: 502 }
     );
   }

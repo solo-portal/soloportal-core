@@ -2,8 +2,9 @@ from datetime import datetime
 import re
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from app.core.email_guard import validate_real_email_domain
 from app.core.security import validate_password_strength
-from app.schemas.user import _PERSIAN_DIGITS, UserRead
+from app.schemas.user import _PERSIAN_DIGITS, _validate_slug_value, UserRead
 
 _OTP_PATTERN = re.compile(r"^\d{6}$")
 
@@ -25,6 +26,48 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int | None = None
     user: UserRead | None = None
+
+
+class RegisterRequestCodeSchema(BaseModel):
+    """گام اول ثبت‌نام: اعتبارسنجی مشخصات و ارسال کد ۶ رقمی به ایمیل واقعی پیش از ساخت حساب."""
+
+    full_name: str = Field(..., min_length=2, max_length=150)
+    email: EmailStr
+    slug: str = Field(..., min_length=2, max_length=100)
+    password: str = Field(..., min_length=8, max_length=128)
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def strip_name(cls, v: object) -> object:
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, v: EmailStr) -> str:
+        return validate_real_email_domain(str(v))
+
+    @field_validator("slug")
+    @classmethod
+    def check_slug(cls, v: str) -> str:
+        res = _validate_slug_value(v)
+        assert res is not None
+        return res
+
+    @field_validator("password")
+    @classmethod
+    def check_password(cls, v: str) -> str:
+        return validate_password_strength(v)
+
+
+class RegisterCompleteSchema(RegisterRequestCodeSchema):
+    """گام دوم ثبت‌نام: تایید کد ۶ رقمی ایمیل، ساخت قطعی حساب تاییدشده و ورود خودکار."""
+
+    code: str
+
+    @field_validator("code")
+    @classmethod
+    def check_code(cls, v: str) -> str:
+        return _normalize_otp_code(v)
 
 
 class ChangePasswordRequest(BaseModel):
