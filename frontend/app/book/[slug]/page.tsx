@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
+import { cacheLife } from "next/cache";
 import { Suspense } from "react";
 import BookingClient from "./BookingClient";
 
-export async function generateMetadata({
-  params,
-}: {
-  params: Promise<{ slug: string }>;
-}): Promise<Metadata> {
-  const { slug } = await params;
+async function getSpecialistMetadata(
+  slug: string
+): Promise<{ full_name?: string; headline?: string | null } | null> {
+  "use cache";
+  cacheLife("minutes");
+
   const backendOrigin = (
     process.env.BACKEND_INTERNAL_URL ||
     process.env.NEXT_PUBLIC_API_URL ||
@@ -16,20 +17,28 @@ export async function generateMetadata({
 
   try {
     const res = await fetch(`${backendOrigin}/api/v1/users/${encodeURIComponent(slug)}`, {
-      cache: "no-store",
       signal: AbortSignal.timeout(2000),
     });
-    if (res.ok) {
-      const user = (await res.json()) as { full_name?: string; headline?: string | null };
-      if (user.full_name) {
-        return {
-          title: `رزرو نوبت با ${user.full_name} | سولوپورتال`,
-          description: user.headline || `مشاهده ساعات آزاد و رزرو آنلاین جلسه با ${user.full_name}`,
-        };
-      }
-    }
+    if (!res.ok) return null;
+    return (await res.json()) as { full_name?: string; headline?: string | null };
   } catch {
-    // استفاده از عنوان پیش‌فرض در صورت در دسترس نبودن سرور هنگام بیلد یا خطای موقت
+    return null;
+  }
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const user = await getSpecialistMetadata(slug);
+
+  if (user?.full_name) {
+    return {
+      title: `رزرو نوبت با ${user.full_name} | سولوپورتال`,
+      description: user.headline || `مشاهده ساعات آزاد و رزرو آنلاین جلسه با ${user.full_name}`,
+    };
   }
 
   return {

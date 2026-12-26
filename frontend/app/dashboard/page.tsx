@@ -2482,7 +2482,7 @@ export default function FreelancerDashboardPage() {
               )}
             </div>
 
-            <nav ref={navRef} className="flex lg:flex-col items-center lg:items-stretch gap-2 lg:gap-1.5 overflow-x-auto lg:overflow-visible pb-1.5 lg:pb-0 whitespace-nowrap text-right">
+            <nav ref={navRef} className="flex md:flex-wrap lg:flex-col items-center lg:items-stretch gap-2 lg:gap-1.5 overflow-x-auto md:overflow-visible pb-1.5 md:pb-0 whitespace-nowrap text-right">
               <button
                 type="button"
                 data-tab="overview"
@@ -3157,15 +3157,15 @@ export default function FreelancerDashboardPage() {
                   </div>
 
                   <div className="hidden md:block overflow-x-auto">
-                  <table className="w-full min-w-[900px] table-fixed text-right text-xs sm:text-sm">
+                  <table className="w-full min-w-[740px] table-fixed text-right text-xs sm:text-sm">
                     <thead>
                       <tr className={isDark ? "border-b border-white/10 text-[#98D8D0]/80" : "border-b border-[#98D8D0]/40 text-[#0A3D4A]/80"}>
-                        <th className="w-16 py-3 px-2 font-semibold truncate">ردیف</th>
-                        <th className="w-36 py-3 px-2 font-semibold truncate">مراجع</th>
-                        <th className="w-44 py-3 px-2 font-semibold truncate">خدمت</th>
-                        <th className="w-44 py-3 px-2 font-semibold truncate">تاریخ و زمان</th>
-                        <th className="w-36 py-3 px-2 font-semibold">وضعیت</th>
-                        <th className="w-48 py-3 px-2 font-semibold">عملیات</th>
+                        <th className="w-14 py-3 px-2 font-semibold truncate">ردیف</th>
+                        <th className="w-32 py-3 px-2 font-semibold truncate">مراجع</th>
+                        <th className="w-36 py-3 px-2 font-semibold truncate">خدمت</th>
+                        <th className="w-36 py-3 px-2 font-semibold truncate">تاریخ و زمان</th>
+                        <th className="w-32 py-3 px-2 font-semibold">وضعیت</th>
+                        <th className="py-3 px-2 font-semibold">عملیات</th>
                       </tr>
                     </thead>
                     <tbody className={isDark ? "divide-y divide-white/5" : "divide-y divide-[#98D8D0]/35"}>
@@ -3629,16 +3629,15 @@ export default function FreelancerDashboardPage() {
                   </div>
 
                   <div className="hidden md:block overflow-x-auto">
-                  <table className="w-full min-w-[960px] table-fixed text-right text-xs sm:text-sm">
+                  <table className="w-full min-w-[720px] table-fixed text-right text-xs sm:text-sm">
                     <thead>
                       <tr className={isDark ? "border-b border-white/10 text-[#98D8D0]/80" : "border-b border-[#98D8D0]/40 text-[#0A3D4A]/80"}>
-                        <th className="w-16 py-3 px-2 font-semibold truncate">ردیف</th>
-                        <th className="w-36 py-3 px-2 font-semibold truncate">مشاور / فریلنسر</th>
-                        <th className="w-40 py-3 px-2 font-semibold truncate">خدمت</th>
-                        <th className="w-32 py-3 px-2 font-semibold truncate">مبلغ</th>
-                        <th className="w-44 py-3 px-2 font-semibold truncate">تاریخ و زمان</th>
-                        <th className="w-36 py-3 px-2 font-semibold">وضعیت</th>
-                        <th className="w-52 py-3 px-2 font-semibold">عملیات</th>
+                        <th className="w-14 py-3 px-2 font-semibold truncate">ردیف</th>
+                        <th className="w-44 py-3 px-2 font-semibold truncate">متخصص و خدمت</th>
+                        <th className="w-28 py-3 px-2 font-semibold truncate">مبلغ</th>
+                        <th className="w-36 py-3 px-2 font-semibold truncate">زمان جلسه</th>
+                        <th className="w-28 py-3 px-2 font-semibold">وضعیت</th>
+                        <th className="py-3 px-2 font-semibold">عملیات</th>
                       </tr>
                     </thead>
                     <tbody className={isDark ? "divide-y divide-white/5" : "divide-y divide-[#98D8D0]/35"}>
@@ -3648,23 +3647,25 @@ export default function FreelancerDashboardPage() {
                             <div>#{formatPersianNumber(index + 1)}</div>
                             <div dir="ltr" className="text-[10px] font-mono opacity-65">SP-{b.id}</div>
                           </td>
-                          <td className="py-3.5 px-2 font-bold truncate" title={b.host_name}>
-                            {b.host_slug ? (
-                              <a
-                                href={`/book/${b.host_slug}`}
-                                className={isDark ? "text-[#98D8D0] hover:underline" : "text-[#1D8B94] hover:underline"}
-                              >
-                                {b.host_name}
-                              </a>
-                            ) : (
-                              b.host_name
-                            )}
-                          </td>
-                          <td
-                            className="py-3.5 px-2 truncate"
-                            title={getServiceTitleById(b.service_id, b.service_title)}
-                          >
-                            {getServiceTitleById(b.service_id, b.service_title)}
+                          <td className="py-3.5 px-2">
+                            <div className="font-bold truncate" title={b.host_name}>
+                              {b.host_slug ? (
+                                <a
+                                  href={`/book/${b.host_slug}`}
+                                  className={isDark ? "text-[#98D8D0] hover:underline" : "text-[#1D8B94] hover:underline"}
+                                >
+                                  {b.host_name}
+                                </a>
+                              ) : (
+                                b.host_name
+                              )}
+                            </div>
+                            <div
+                              className="text-[11px] opacity-75 truncate mt-0.5"
+                              title={getServiceTitleById(b.service_id, b.service_title)}
+                            >
+                              {getServiceTitleById(b.service_id, b.service_title)}
+                            </div>
                           </td>
                           <td className="py-3.5 px-2" title={formatPrice(b.price)}>
                             <div className="flex flex-col gap-0.5">
