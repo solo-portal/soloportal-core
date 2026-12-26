@@ -5602,104 +5602,116 @@ export default function FreelancerDashboardPage() {
                         {isChangingPassword ? "در حال تغییر..." : "تغییر رمز عبور"}
                       </button>
                     </form>
-                  </div>
 
-                  {/* کارت تایید ایمیل (OTP) و مدیریت نشست‌های فعال */}
-                  <div
-                    className={
-                      isDark
-                        ? "p-5 rounded-2xl border bg-[#04222B]/80 border-white/15 space-y-4 text-right"
-                        : "p-5 rounded-2xl border bg-white/95 border-[#98D8D0]/60 space-y-4 text-right"
-                    }
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <h4 className="font-bold text-sm">🛡️ وضعیت تایید هویت و نشست‌ها</h4>
-                      <span
-                        className={
-                          isEmailVerified
-                            ? "px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300"
-                            : "px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-300"
-                        }
-                      >
-                        {isEmailVerified ? "ایمیل تاییدشده ✓" : "ایمیل تاییدنشده"}
-                      </span>
-                    </div>
+                    {/* کارت تایید ایمیل (OTP) و مدیریت نشست‌های فعال */}
+                    <div
+                      className={
+                        isDark
+                          ? "p-5 rounded-3xl border bg-[#04222B]/75 border-white/15 space-y-4 text-right shadow-xl"
+                          : "p-5 rounded-3xl border bg-white/90 border-white space-y-4 text-right shadow-md"
+                      }
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="font-bold text-sm">🛡️ وضعیت تایید هویت و نشست‌ها</h4>
+                        <span
+                          className={
+                            isEmailVerified
+                              ? isDark
+                                ? "px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300"
+                                : "px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-700"
+                              : isDark
+                              ? "px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-300"
+                              : "px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-700"
+                          }
+                        >
+                          {isEmailVerified ? "ایمیل تاییدشده ✓" : "ایمیل تاییدنشده"}
+                        </span>
+                      </div>
 
-                    {!isEmailVerified && (
-                      <div className="space-y-2.5">
-                        <p className="text-xs opacity-80">
-                          برای افزایش امنیت حساب و نمایش نشان تایید در پورتال عمومی، نشانی ایمیل خود را با کد ۶ رقمی OTP تایید کنید.
-                        </p>
-                        {!verifyOtpSent ? (
+                      {!isEmailVerified && (
+                        <div className="space-y-2.5">
+                          <p className="text-xs opacity-80 leading-relaxed">
+                            برای افزایش امنیت حساب و نمایش نشان تایید در پورتال عمومی، نشانی ایمیل خود را با کد ۶ رقمی OTP تایید کنید.
+                          </p>
+                          {!verifyOtpSent ? (
+                            <button
+                              type="button"
+                              disabled={verifyOtpLoading}
+                              onClick={handleRequestVerifyEmailOtp}
+                              className="w-full px-4 py-2.5 rounded-xl text-xs font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] text-white cursor-pointer disabled:opacity-60 transition"
+                            >
+                              {verifyOtpLoading ? "در حال ارسال..." : "ارسال کد تایید به ایمیل"}
+                            </button>
+                          ) : (
+                            <form onSubmit={handleSubmitVerifyEmailOtp} className="space-y-2">
+                              <input
+                                type="text"
+                                dir="ltr"
+                                inputMode="numeric"
+                                autoComplete="one-time-code"
+                                maxLength={6}
+                                value={verifyOtpCode}
+                                onChange={(e) =>
+                                  setVerifyOtpCode(toEnglishDigits(e.target.value).replace(/\D/g, "").slice(0, 6))
+                                }
+                                placeholder="کد ۶ رقمی"
+                                className={
+                                  isDark
+                                    ? "w-full px-3.5 py-2 rounded-xl border bg-white/5 border-white/15 text-center font-mono tracking-[0.35em] text-sm text-white"
+                                    : "w-full px-3.5 py-2 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-center font-mono tracking-[0.35em] text-sm text-[#04222B]"
+                                }
+                              />
+                              {verifyDevOtpHint && (
+                                <p className={isDark ? "text-[11px] text-amber-300" : "text-[11px] text-amber-700"}>
+                                  کد حالت توسعه (SMTP خالی): <strong dir="ltr">{verifyDevOtpHint}</strong>
+                                </p>
+                              )}
+                              <button
+                                type="submit"
+                                disabled={verifyOtpLoading}
+                                className="w-full py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
+                              >
+                                تایید کد ایمیل ✓
+                              </button>
+                            </form>
+                          )}
+                        </div>
+                      )}
+
+                      <div className={isDark ? "pt-3 border-t border-white/10 space-y-2" : "pt-3 border-t border-[#98D8D0]/40 space-y-2"}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-semibold">
+                            نشست‌های فعال ({activeSessions.length.toLocaleString("fa-IR")} دستگاه)
+                          </span>
                           <button
                             type="button"
-                            disabled={verifyOtpLoading}
-                            onClick={handleRequestVerifyEmailOtp}
-                            className="px-4 py-2 rounded-xl text-xs font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] text-white cursor-pointer disabled:opacity-60 transition"
+                            disabled={isLoggingOutAll}
+                            onClick={handleLogoutAllSessions}
+                            className={
+                              isDark
+                                ? "px-3 py-1.5 rounded-xl text-[11px] font-bold bg-rose-500/20 hover:bg-rose-500 text-rose-300 hover:text-white cursor-pointer transition"
+                                : "px-3 py-1.5 rounded-xl text-[11px] font-bold bg-rose-500/15 hover:bg-rose-600 text-rose-700 hover:text-white cursor-pointer transition"
+                            }
                           >
-                            {verifyOtpLoading ? "در حال ارسال..." : "ارسال کد تایید به ایمیل"}
+                            {isLoggingOutAll ? "..." : "خروج از همه دستگاه‌ها"}
                           </button>
-                        ) : (
-                          <form onSubmit={handleSubmitVerifyEmailOtp} className="space-y-2">
-                            <input
-                              type="text"
-                              dir="ltr"
-                              inputMode="numeric"
-                              autoComplete="one-time-code"
-                              maxLength={6}
-                              value={verifyOtpCode}
-                              onChange={(e) =>
-                                setVerifyOtpCode(toEnglishDigits(e.target.value).replace(/\D/g, "").slice(0, 6))
-                              }
-                              placeholder="کد ۶ رقمی"
-                              className={
-                                isDark
-                                  ? "w-full px-3.5 py-2 rounded-xl border bg-white/5 border-white/15 text-center font-mono tracking-[0.35em] text-sm text-white"
-                                  : "w-full px-3.5 py-2 rounded-xl border bg-[#F2F8F6] border-[#98D8D0] text-center font-mono tracking-[0.35em] text-sm text-[#04222B]"
-                              }
-                            />
-                            {verifyDevOtpHint && (
-                              <p className="text-[11px] text-amber-300">
-                                کد حالت توسعه (SMTP خالی): <strong dir="ltr">{verifyDevOtpHint}</strong>
-                              </p>
-                            )}
-                            <button
-                              type="submit"
-                              disabled={verifyOtpLoading}
-                              className="w-full py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
-                            >
-                              تایید کد ایمیل ✓
-                            </button>
-                          </form>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="pt-3 border-t border-white/10 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold">
-                          نشست‌های فعال ({activeSessions.length.toLocaleString("fa-IR")} دستگاه)
-                        </span>
-                        <button
-                          type="button"
-                          disabled={isLoggingOutAll}
-                          onClick={handleLogoutAllSessions}
-                          className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-rose-500/20 hover:bg-rose-500 text-rose-300 hover:text-white cursor-pointer transition"
-                        >
-                          {isLoggingOutAll ? "..." : "خروج از همه دستگاه‌ها"}
-                        </button>
-                      </div>
-                      {activeSessions.slice(0, 3).map((s) => (
-                        <div
-                          key={s.id}
-                          className="text-[11px] opacity-75 flex items-center justify-between gap-2 bg-white/5 px-3 py-1.5 rounded-xl"
-                        >
-                          <span dir="ltr" className="font-mono truncate max-w-[160px]">
-                            IP: {s.ip_address || "—"}
-                          </span>
-                          <span>{formatDateTime(s.created_at)}</span>
                         </div>
-                      ))}
+                        {activeSessions.slice(0, 3).map((s) => (
+                          <div
+                            key={s.id}
+                            className={
+                              isDark
+                                ? "text-[11px] opacity-80 flex items-center justify-between gap-2 bg-white/5 px-3 py-1.5 rounded-xl"
+                                : "text-[11px] opacity-85 flex items-center justify-between gap-2 bg-[#F2F8F6] px-3 py-1.5 rounded-xl"
+                            }
+                          >
+                            <span dir="ltr" className="font-mono truncate max-w-[140px]">
+                              IP: {s.ip_address || "—"}
+                            </span>
+                            <span>{formatDateTime(s.created_at)}</span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 </div>
