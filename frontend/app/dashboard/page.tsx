@@ -216,7 +216,7 @@ export default function FreelancerDashboardPage() {
       setToast(null);
     }, 3000);
   }, []);
-  const [isDark, setIsDark] = useState<boolean>(true);
+  const [isDark, setIsDark] = useState<boolean>(false);
   const [isMounted, setIsMounted] = useState<boolean>(false);
 
   const [activeTab, setActiveTab] = useState<DashboardTab>("overview");
@@ -4408,7 +4408,7 @@ export default function FreelancerDashboardPage() {
                           minDate={todayDate}
                           portal
                           calendarPosition="bottom-center"
-                          className={isDark ? "soloportal-rmdp-dark" : ""}
+                          className={isDark ? "soloportal-rmdp-dark" : "soloportal-rmdp-light"}
                           format="YYYY/MM/DD"
                           containerClassName="w-full"
                           inputClass={
@@ -4520,7 +4520,7 @@ export default function FreelancerDashboardPage() {
                           minDate={todayDate}
                           portal
                           calendarPosition="bottom-center"
-                          className={isDark ? "soloportal-rmdp-dark" : ""}
+                          className={isDark ? "soloportal-rmdp-dark" : "soloportal-rmdp-light"}
                           format="YYYY/MM/DD"
                           containerClassName="w-full"
                           inputClass={
@@ -4541,7 +4541,7 @@ export default function FreelancerDashboardPage() {
                           minDate={bulkPersianStart || todayDate}
                           portal
                           calendarPosition="bottom-center"
-                          className={isDark ? "soloportal-rmdp-dark" : ""}
+                          className={isDark ? "soloportal-rmdp-dark" : "soloportal-rmdp-light"}
                           format="YYYY/MM/DD"
                           containerClassName="w-full"
                           inputClass={
@@ -5264,7 +5264,7 @@ export default function FreelancerDashboardPage() {
                             maxDate={todayDate}
                             portal
                             calendarPosition="bottom-center"
-                            className={isDark ? "soloportal-rmdp-dark" : ""}
+                            className={isDark ? "soloportal-rmdp-dark" : "soloportal-rmdp-light"}
                             format="YYYY/MM/DD"
                             placeholder="انتخاب تاریخ تولد"
                             containerClassName="w-full"

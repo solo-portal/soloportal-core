@@ -12,18 +12,12 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-vazirmatn), "Vazirmatn", Tahoma, sans-serif;
 }
+
 html {
   scroll-behavior: smooth;
 }
@@ -35,6 +29,45 @@ html {
   color-scheme: light;
 }
 
+/* استایل اختصاصی تقویم شمسی در حالت روشن */
+.soloportal-rmdp-light.rmdp-wrapper,
+.soloportal-rmdp-light .rmdp-month-picker,
+.soloportal-rmdp-light .rmdp-year-picker {
+  background-color: #ffffff;
+  border: 1px solid rgba(29, 139, 148, 0.25);
+  box-shadow: 0 20px 45px rgba(4, 34, 43, 0.12);
+  color: #04222b;
+}
+.soloportal-rmdp-light .rmdp-header-values,
+.soloportal-rmdp-light .rmdp-day {
+  color: #04222b;
+}
+.soloportal-rmdp-light .rmdp-week-day {
+  color: #1d8b94;
+}
+.soloportal-rmdp-light .rmdp-arrow {
+  border-color: #1d8b94;
+}
+.soloportal-rmdp-light .rmdp-arrow-container:hover {
+  background-color: #e2f4f0;
+}
+.soloportal-rmdp-light .rmdp-day:not(.rmdp-disabled):not(.rmdp-day-hidden) span:hover {
+  background-color: rgba(29, 139, 148, 0.14);
+  color: #04222b;
+}
+.soloportal-rmdp-light .rmdp-day.rmdp-selected span:not(.highlight) {
+  background-color: #1d8b94;
+  color: #ffffff;
+}
+.soloportal-rmdp-light .rmdp-day.rmdp-today span {
+  background-color: rgba(79, 184, 180, 0.22);
+  color: #0a3d4a;
+}
+.soloportal-rmdp-light .rmdp-day.rmdp-disabled {
+  color: rgba(4, 34, 43, 0.28);
+}
+
+/* استایل اختصاصی تقویم شمسی در حالت تاریک */
 .soloportal-rmdp-dark.rmdp-wrapper,
 .soloportal-rmdp-dark .rmdp-month-picker,
 .soloportal-rmdp-dark .rmdp-year-picker {
@@ -71,6 +104,7 @@ html {
 .soloportal-rmdp-dark .rmdp-day.rmdp-disabled {
   color: rgba(226, 244, 240, 0.28);
 }
+
 @keyframes pageFadeIn {
   from {
     opacity: 0;

@@ -77,7 +77,8 @@ export default function DynamicBookingPage() {
   const isPreviewMode = searchParams.get("preview") === "1";
   const slug = typeof params?.slug === "string" ? params.slug : "";
 
-  const [isDark, setIsDark] = useState<boolean>(true);
+  // پیش‌فرض روی حالت روشن (Light Mode)
+  const [isDark, setIsDark] = useState<boolean>(false);
   const [isMounted, setIsMounted] = useState<boolean>(false);
 
   // اطلاعات فریلنسر و خدمات از بک‌اند
