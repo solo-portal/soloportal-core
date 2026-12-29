@@ -46,11 +46,21 @@ function LoginFormContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const [isDark, setIsDark] = useState<boolean>(true);
+  // پیش‌فرض روی حالت روشن (Light Mode) تنظیم شده است
+  const [isDark, setIsDark] = useState<boolean>(false);
   const [isMounted, setIsMounted] = useState<boolean>(false);
   const [alreadySignedIn, setAlreadySignedIn] = useState<CachedUserInfo | null>(null);
 
-  const [mode, setMode] = useState<AuthMode>("register");
+  const getInitialMode = (): AuthMode => {
+  const urlMode = searchParams.get("mode");
+  if (urlMode === "login") return "login";
+  if (urlMode === "register") return "register";
+  if (urlMode === "otp" || urlMode === "email") return "email-login";
+  if (urlMode === "forgot") return "forgot-password";
+  return "register";
+};
+
+  const [mode, setMode] = useState<AuthMode>(getInitialMode);
   const [registerStep, setRegisterStep] = useState<1 | 2>(1);
 
   const [fullName, setFullName] = useState<string>("");
@@ -360,9 +370,9 @@ function LoginFormContent() {
     }
   };
 
-  if (!isMounted) {
-    return <div className="min-h-screen bg-transparent" />;
-  }
+ // if (!isMounted) {
+ //   return <div className="min-h-screen bg-transparent" />;
+ // }
 
   const inputBaseClass = isDark
     ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4]"
@@ -491,7 +501,7 @@ function LoginFormContent() {
       </header>
 
       {/* کارت مرکزی */}
-      <main className="max-w-md w-full mx-auto px-4 sm:px-6 py-8 sm:py-12 relative z-10">
+      <main className="page-transition max-w-md w-full mx-auto px-4 sm:px-6 py-8 sm:py-12 relative z-10">
         {alreadySignedIn ? (
           <div
             className={
