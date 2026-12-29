@@ -42,6 +42,8 @@ const toEnglishDigits = (val: string) =>
     .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
     .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
 function LoginFormContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -69,6 +71,14 @@ function LoginFormContent() {
   const [password, setPassword] = useState<string>("");
   const [showPassword, setShowPassword] = useState<boolean>(false);
 
+  // وضعیت لمس‌شده برای نمایش اعتبارسنجی لحظه‌ای فقط بعد از تعامل کاربر
+  const [touched, setTouched] = useState<{
+    fullName: boolean;
+    email: boolean;
+    slug: boolean;
+    password: boolean;
+  }>({ fullName: false, email: false, slug: false, password: false });
+
   // وضعیت کد تایید ایمیلی (ثبت‌نام دو مرحله‌ای / ورود با ایمیل / بازیابی رمز)
   const [codeSent, setCodeSent] = useState<boolean>(false);
   const [verificationCode, setVerificationCode] = useState<string>("");
@@ -78,6 +88,19 @@ function LoginFormContent() {
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [successMsg, setSuccessMsg] = useState<string>("");
   const [isLoading, setIsLoading] = useState<boolean>(false);
+
+  // محاسبات اعتبارسنجی لحظه‌ای
+  const isEmailValid = EMAIL_REGEX.test(email.trim());
+  const isFullNameValid = fullName.trim().length >= 2;
+  const trimmedSlug = slug.trim();
+  const isSlugValid =
+    trimmedSlug.length >= 2 &&
+    !trimmedSlug.startsWith("-") &&
+    !trimmedSlug.endsWith("-");
+  const hasMinLength = password.length >= 8;
+  const hasLetter = /[A-Za-z]/.test(password);
+  const hasNumber = /\d/.test(password);
+  const isPasswordStrong = hasMinLength && hasLetter && hasNumber;
 
   useLayoutEffect(() => {
     const savedTheme = localStorage.getItem("soloportal_theme");
@@ -166,13 +189,19 @@ function LoginFormContent() {
     setCodeSent(false);
     setVerificationCode("");
     setDevCodeHint("");
+    setTouched({ fullName: false, email: false, slug: false, password: false });
+  };
+
+  const clearErrorOnChange = () => {
+    if (errorMsg) setErrorMsg("");
   };
 
   const handleRequestEmailCode = async (purpose: "login_otp" | "password_reset") => {
     setErrorMsg("");
     setSuccessMsg("");
-    if (!email.trim()) {
-      setErrorMsg("لطفاً نشانی ایمیل خود را وارد کنید.");
+    if (!email.trim() || !isEmailValid) {
+      setTouched((prev) => ({ ...prev, email: true }));
+      setErrorMsg("لطفاً یک نشانی ایمیل معتبر وارد کنید.");
       return;
     }
     setIsLoading(true);
@@ -201,19 +230,21 @@ function LoginFormContent() {
   const handleRequestRegistrationCode = async () => {
     setErrorMsg("");
     setSuccessMsg("");
-    if (fullName.trim().length < 2) {
+    setTouched({ fullName: true, email: true, slug: true, password: true });
+
+    if (!isFullNameValid) {
       setErrorMsg("نام و نام خانوادگی باید حداقل ۲ کاراکتر باشد.");
       return;
     }
-    if (!email.trim()) {
-      setErrorMsg("لطفاً نشانی ایمیل واقعی خود را وارد کنید.");
+    if (!isEmailValid) {
+      setErrorMsg("لطفاً یک نشانی ایمیل معتبر وارد کنید.");
       return;
     }
-    if (slug.trim().length < 2) {
-      setErrorMsg("شناسه صفحه اختصاصی باید حداقل ۲ کاراکتر (حروف انگلیسی، عدد یا خط تیره) باشد.");
+    if (!isSlugValid) {
+      setErrorMsg("شناسه صفحه باید حداقل ۲ کاراکتر باشد و با خط تیره (-) شروع یا تمام نشود.");
       return;
     }
-    if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+    if (!isPasswordStrong) {
       setErrorMsg("رمز عبور باید حداقل ۸ کاراکتر و ترکیبی از حروف انگلیسی و عدد باشد.");
       return;
     }
@@ -225,7 +256,7 @@ function LoginFormContent() {
         body: JSON.stringify({
           full_name: fullName.trim(),
           email: email.trim(),
-          slug: slug.trim().toLowerCase(),
+          slug: trimmedSlug.toLowerCase(),
           password,
         }),
       });
@@ -267,7 +298,7 @@ function LoginFormContent() {
           body: JSON.stringify({
             full_name: fullName.trim(),
             email: email.trim(),
-            slug: slug.trim().toLowerCase(),
+            slug: trimmedSlug.toLowerCase(),
             password,
             code: cleanedCode,
           }),
@@ -283,6 +314,7 @@ function LoginFormContent() {
     }
 
     if (mode === "login") {
+      setTouched((prev) => ({ ...prev, email: true, password: true }));
       if (!email.trim() || !password.trim()) {
         setErrorMsg("لطفاً نشانی ایمیل و رمز عبور را وارد کنید.");
         return;
@@ -342,7 +374,8 @@ function LoginFormContent() {
         setErrorMsg("کد بازیابی باید دقیقاً ۶ رقم عددی باشد.");
         return;
       }
-      if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+      if (!isPasswordStrong) {
+        setTouched((prev) => ({ ...prev, password: true }));
         setErrorMsg("رمز عبور جدید باید حداقل ۸ کاراکتر و ترکیبی از حروف انگلیسی و عدد باشد.");
         return;
       }
@@ -361,6 +394,7 @@ function LoginFormContent() {
         setCodeSent(false);
         setDevCodeHint("");
         setMode("login");
+        setTouched({ fullName: false, email: false, slug: false, password: false });
         setSuccessMsg("✓ رمز عبور با موفقیت تغییر یافت. اکنون با رمز جدید وارد شوید.");
       } catch (err: unknown) {
         setErrorMsg(err instanceof Error ? err.message : "خطا در تغییر رمز عبور.");
@@ -370,17 +404,29 @@ function LoginFormContent() {
     }
   };
 
-  // if (!isMounted) {
-  //   return <div className="min-h-screen bg-transparent" />;
-  // }
-
-  const inputBaseClass = isDark
-    ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4]"
-    : "w-full px-4 py-2.5 rounded-xl border bg-white border-[#98D8D0]/60 text-base sm:text-sm text-[#04222B] placeholder:text-[#04222B]/35 focus:outline-none focus:border-[#1D8B94]";
+  const getInputClass = (hasError: boolean) => {
+    const base =
+      "w-full px-4 py-2.5 rounded-xl border text-base sm:text-sm focus:outline-none transition";
+    if (hasError) {
+      return isDark
+        ? `${base} bg-rose-500/5 border-rose-400/70 text-white placeholder:text-white/35 focus:border-rose-400`
+        : `${base} bg-rose-50/40 border-rose-400 text-[#04222B] placeholder:text-[#04222B]/35 focus:border-rose-500`;
+    }
+    return isDark
+      ? `${base} bg-white/5 border-white/15 text-white placeholder:text-white/35 focus:border-[#4FB8B4]`
+      : `${base} bg-white border-[#98D8D0]/60 text-[#04222B] placeholder:text-[#04222B]/35 focus:border-[#1D8B94]`;
+  };
 
   const labelClass = isDark
     ? "block text-xs font-semibold text-[#E2F4F0] mb-1.5"
     : "block text-xs font-semibold text-[#04222B] mb-1.5";
+
+  const showFullNameError = touched.fullName && !isFullNameValid;
+  const showEmailError = touched.email && email.length > 0 && !isEmailValid;
+  const showSlugError = touched.slug && slug.length > 0 && !isSlugValid;
+  const showPasswordChecklist =
+    (mode === "register" && registerStep === 1 && (password.length > 0 || touched.password)) ||
+    (mode === "forgot-password" && codeSent && (password.length > 0 || touched.password));
 
   const headingText =
     mode === "register"
@@ -640,7 +686,7 @@ function LoginFormContent() {
                   className={
                     registerStep === 1
                       ? "px-2.5 py-1 rounded-full font-bold bg-[#1D8B94] text-white"
-                      : "px-2.5 py-1 rounded-full font-bold bg-emerald-500/20 text-emerald-400"
+                      : "px-2.5 py-1 rounded-full font-bold bg-emerald-500/20 text-emerald-600"
                   }
                 >
                   {registerStep === 1 ? "۱. مشخصات حساب" : "✓ ۱. مشخصات حساب"}
@@ -660,7 +706,7 @@ function LoginFormContent() {
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-4 text-right">
+            <form onSubmit={handleSubmit} className="space-y-4 text-right" noValidate>
               {mode === "register" && registerStep === 1 && (
                 <div>
                   <label htmlFor="full-name" className={labelClass}>
@@ -674,10 +720,19 @@ function LoginFormContent() {
                     enterKeyHint="next"
                     required
                     value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
+                    onBlur={() => setTouched((prev) => ({ ...prev, fullName: true }))}
+                    onChange={(e) => {
+                      setFullName(e.target.value);
+                      clearErrorOnChange();
+                    }}
                     placeholder="مثلاً: علی رضایی"
-                    className={inputBaseClass}
+                    className={getInputClass(showFullNameError)}
                   />
+                  {showFullNameError && (
+                    <p className={isDark ? "mt-1 text-[11px] text-rose-400" : "mt-1 text-[11px] text-rose-600"}>
+                      نام و نام خانوادگی باید حداقل ۲ کاراکتر باشد.
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -696,10 +751,19 @@ function LoginFormContent() {
                     enterKeyHint="next"
                     required
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onBlur={() => setTouched((prev) => ({ ...prev, email: true }))}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      clearErrorOnChange();
+                    }}
                     placeholder="name@gmail.com"
-                    className={`${inputBaseClass} text-left`}
+                    className={`${getInputClass(showEmailError)} text-left`}
                   />
+                  {showEmailError && (
+                    <p className={isDark ? "mt-1 text-[11px] text-rose-400" : "mt-1 text-[11px] text-rose-600"}>
+                      فرمت ایمیل واردشده صحیح نیست (مثلاً name@gmail.com).
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -711,9 +775,13 @@ function LoginFormContent() {
                   <div
                     dir="ltr"
                     className={
-                      isDark
-                        ? "flex items-center rounded-xl border bg-white/5 border-white/15 overflow-hidden focus-within:border-[#4FB8B4]"
-                        : "flex items-center rounded-xl border bg-white border-[#98D8D0]/60 overflow-hidden focus-within:border-[#1D8B94]"
+                      showSlugError
+                        ? isDark
+                          ? "flex items-center rounded-xl border bg-rose-500/5 border-rose-400/70 overflow-hidden transition"
+                          : "flex items-center rounded-xl border bg-rose-50/40 border-rose-400 overflow-hidden transition"
+                        : isDark
+                        ? "flex items-center rounded-xl border bg-white/5 border-white/15 overflow-hidden focus-within:border-[#4FB8B4] transition"
+                        : "flex items-center rounded-xl border bg-white border-[#98D8D0]/60 overflow-hidden focus-within:border-[#1D8B94] transition"
                     }
                   >
                     <span
@@ -734,7 +802,11 @@ function LoginFormContent() {
                       enterKeyHint="next"
                       required
                       value={slug}
-                      onChange={(e) => setSlug(e.target.value.replace(/[^a-zA-Z0-9-]/g, ""))}
+                      onBlur={() => setTouched((prev) => ({ ...prev, slug: true }))}
+                      onChange={(e) => {
+                        setSlug(e.target.value.replace(/[^a-zA-Z0-9-]/g, ""));
+                        clearErrorOnChange();
+                      }}
                       placeholder="ali-rezaei"
                       className={
                         isDark
@@ -743,6 +815,15 @@ function LoginFormContent() {
                       }
                     />
                   </div>
+                  {showSlugError ? (
+                    <p className={isDark ? "mt-1 text-[11px] text-rose-400" : "mt-1 text-[11px] text-rose-600"}>
+                      شناسه باید حداقل ۲ کاراکتر باشد و با خط تیره (-) شروع یا تمام نشود.
+                    </p>
+                  ) : (
+                    <p className={isDark ? "mt-1 text-[11px] text-[#98D8D0]/65" : "mt-1 text-[11px] text-[#0A3D4A]/65"}>
+                      فقط حروف انگلیسی، عدد و خط تیره (-) مجاز است.
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -754,7 +835,11 @@ function LoginFormContent() {
                   </label>
                   <p
                     id="code-hint"
-                    className={isDark ? "text-[11px] text-[#98D8D0]/85 mb-1.5 leading-relaxed" : "text-[11px] text-[#0A3D4A]/80 mb-1.5 leading-relaxed"}
+                    className={
+                      isDark
+                        ? "text-[11px] text-[#98D8D0]/85 mb-1.5 leading-relaxed"
+                        : "text-[11px] text-[#0A3D4A]/80 mb-1.5 leading-relaxed"
+                    }
                   >
                     کد ۶ رقمی ارسال‌شده به{" "}
                     <span dir="ltr" className="font-mono font-semibold">
@@ -775,11 +860,14 @@ function LoginFormContent() {
                     enterKeyHint="done"
                     required
                     value={verificationCode}
-                    onChange={(e) =>
-                      setVerificationCode(toEnglishDigits(e.target.value).replace(/\D/g, "").slice(0, 6))
-                    }
+                    onChange={(e) => {
+                      setVerificationCode(
+                        toEnglishDigits(e.target.value).replace(/\D/g, "").slice(0, 6)
+                      );
+                      clearErrorOnChange();
+                    }}
                     placeholder="123456"
-                    className={`${inputBaseClass} text-center font-mono text-lg tracking-[0.35em]`}
+                    className={`${getInputClass(false)} text-center font-mono text-lg tracking-[0.35em]`}
                   />
                   {devCodeHint && (
                     <p
@@ -866,10 +954,56 @@ function LoginFormContent() {
                     enterKeyHint="done"
                     required
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onBlur={() => setTouched((prev) => ({ ...prev, password: true }))}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      clearErrorOnChange();
+                    }}
                     placeholder="حداقل ۸ کاراکتر (حرف انگلیسی و عدد)"
-                    className={`${inputBaseClass} text-left`}
+                    className={`${getInputClass(
+                      showPasswordChecklist && touched.password && !isPasswordStrong
+                    )} text-left`}
                   />
+
+                  {/* چک‌لیست لحظه‌ای قدرت رمز عبور در ثبت‌نام و بازیابی رمز */}
+                  {showPasswordChecklist && (
+                    <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px]">
+                      <span
+                        className={
+                          hasMinLength
+                            ? isDark
+                              ? "text-emerald-400"
+                              : "text-emerald-700"
+                            : "opacity-60"
+                        }
+                      >
+                        {hasMinLength ? "✓" : "○"} حداقل ۸ کاراکتر
+                      </span>
+                      <span
+                        className={
+                          hasLetter
+                            ? isDark
+                              ? "text-emerald-400"
+                              : "text-emerald-700"
+                            : "opacity-60"
+                        }
+                      >
+                        {hasLetter ? "✓" : "○"} حرف انگلیسی
+                      </span>
+                      <span
+                        className={
+                          hasNumber
+                            ? isDark
+                              ? "text-emerald-400"
+                              : "text-emerald-700"
+                            : "opacity-60"
+                        }
+                      >
+                        {hasNumber ? "✓" : "○"} عدد
+                      </span>
+                    </div>
+                  )}
+
                   {mode === "login" && (
                     <div className="mt-1.5 text-left">
                       <button
@@ -917,23 +1051,28 @@ function LoginFormContent() {
               <button
                 type="submit"
                 disabled={isLoading}
-                className="w-full py-3 rounded-2xl font-bold text-sm bg-[#1D8B94] hover:bg-[#4FB8B4] disabled:opacity-60 text-white shadow-lg cursor-pointer transition mt-2"
+                className="w-full py-3 rounded-2xl font-bold text-sm bg-[#1D8B94] hover:bg-[#4FB8B4] disabled:opacity-60 text-white shadow-lg cursor-pointer transition mt-2 flex items-center justify-center gap-2"
               >
-                {isLoading
-                  ? "در حال پردازش..."
-                  : mode === "register"
-                  ? registerStep === 1
-                    ? "ارسال کد تایید به ایمیل"
-                    : "تایید ایمیل و ساخت حساب کاربری"
-                  : mode === "login"
-                  ? "ورود به حساب کاربری"
-                  : mode === "email-login"
-                  ? codeSent
-                    ? "تایید کد و ورود به حساب"
-                    : "ارسال کد ورود به ایمیل"
-                  : codeSent
-                  ? "ثبت رمز عبور جدید"
-                  : "ارسال کد بازیابی به ایمیل"}
+                {isLoading && (
+                  <span className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+                )}
+                <span>
+                  {isLoading
+                    ? "در حال پردازش..."
+                    : mode === "register"
+                    ? registerStep === 1
+                      ? "ارسال کد تایید به ایمیل"
+                      : "تایید ایمیل و ساخت حساب کاربری"
+                    : mode === "login"
+                    ? "ورود به حساب کاربری"
+                    : mode === "email-login"
+                    ? codeSent
+                      ? "تایید کد و ورود به حساب"
+                      : "ارسال کد ورود به ایمیل"
+                    : codeSent
+                    ? "ثبت رمز عبور جدید"
+                    : "ارسال کد بازیابی به ایمیل"}
+                </span>
               </button>
             </form>
 
