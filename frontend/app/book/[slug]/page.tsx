@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { cacheLife } from "next/cache";
 import { Suspense } from "react";
 import BookingClient from "./BookingClient";
+import BookingLoading from "./loading";
 
 async function getSpecialistMetadata(
   slug: string
@@ -49,7 +50,7 @@ export async function generateMetadata({
 
 export default function BookingSlugPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-transparent" />}>
+    <Suspense fallback={<BookingLoading />}>
       <BookingClient />
     </Suspense>
   );
