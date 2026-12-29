@@ -9,6 +9,9 @@ const toEnglishDigits = (val: string) =>
     .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
     .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const PHONE_REGEX = /^(\+98|98|0)?9\d{9}$/;
+
 // اطلاعات حساب واسط پلتفرم جهت واریز کارت‌به‌کارت (قابل تنظیم از متغیرهای محیطی)
 const PLATFORM_CARD_NUMBER =
   process.env.NEXT_PUBLIC_PLATFORM_CARD_NUMBER || "6037-6976-4456-7411";
@@ -107,6 +110,19 @@ export default function DynamicBookingPage() {
   const [formError, setFormError] = useState<string>("");
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
+  // وضعیت لمس‌شده برای اعتبارسنجی لحظه‌ای فیلدها
+  const [touched, setTouched] = useState<{
+    clientName: boolean;
+    clientPhone: boolean;
+    clientEmail: boolean;
+    trackingCode: boolean;
+  }>({
+    clientName: false,
+    clientPhone: false,
+    clientEmail: false,
+    trackingCode: false,
+  });
+
   // مودال الزام به لاگین
   const [showAuthModal, setShowAuthModal] = useState<boolean>(false);
 
@@ -123,6 +139,18 @@ export default function DynamicBookingPage() {
   const [isCardCopied, setIsCardCopied] = useState<boolean>(false);
   const [isProcessingPayment, setIsProcessingPayment] = useState<boolean>(false);
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false);
+
+  // محاسبات اعتبارسنجی لحظه‌ای
+  const cleanedPhoneValue = toEnglishDigits(clientPhone).replace(/[\s-]/g, "").trim();
+  const isNameValid = clientName.trim().length >= 2;
+  const isPhoneValid = PHONE_REGEX.test(cleanedPhoneValue);
+  const isEmailValid = EMAIL_REGEX.test(clientEmail.trim());
+  const cleanedTrackingValue = toEnglishDigits(transferTrackingCode).replace(/\s+/g, "").trim();
+  const isTrackingValid = cleanedTrackingValue.length >= 4;
+
+  const clearErrorOnChange = () => {
+    if (formError) setFormError("");
+  };
 
   useEffect(() => {
     if (!pendingPaymentBookingId || !pendingPaymentExpiresAt) {
@@ -315,6 +343,12 @@ export default function DynamicBookingPage() {
       setTransferTrackingCode("");
       setNotes("");
       setFormError("");
+      setTouched({
+        clientName: false,
+        clientPhone: false,
+        clientEmail: false,
+        trackingCode: false,
+      });
     }
 
     // اگر کاربر لاگین کرده باشد (کوکی امن HttpOnly)، نام و ایمیلش به‌صورت خودکار پر می‌شود
@@ -497,17 +531,21 @@ export default function DynamicBookingPage() {
   const handleConfirmBooking = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError("");
+    setTouched((prev) => ({
+      ...prev,
+      clientName: true,
+      clientPhone: true,
+      clientEmail: true,
+    }));
 
-    if (!clientName.trim() || !clientEmail.trim() || !clientPhone.trim()) {
-      setFormError("لطفاً نام و نام خانوادگی، ایمیل و شماره موبایل خود را وارد کنید.");
-      return;
-    }
-
-    const cleanedPhone = toEnglishDigits(clientPhone)
-      .replace(/[\s-]/g, "")
-      .trim();
-    if (!/^(\+98|98|0)?9\d{9}$/.test(cleanedPhone)) {
-      setFormError("شماره موبایل باید معتبر و ۱۱ رقمی باشد (مثلاً 09123456789).");
+    if (!isNameValid || !isEmailValid || !isPhoneValid) {
+      if (!isNameValid) {
+        setFormError("لطفاً نام و نام خانوادگی مراجع را به‌درستی وارد کنید (حداقل ۲ کاراکتر).");
+      } else if (!isPhoneValid) {
+        setFormError("شماره موبایل باید معتبر و ۱۱ رقمی باشد (مثلاً 09123456789).");
+      } else {
+        setFormError("لطفاً یک نشانی ایمیل معتبر وارد کنید.");
+      }
       return;
     }
 
@@ -533,7 +571,7 @@ export default function DynamicBookingPage() {
             service_id: selectedService.id,
             client_name: clientName.trim(),
             client_email: clientEmail.trim(),
-            client_phone: cleanedPhone,
+            client_phone: cleanedPhoneValue,
             notes: notes.trim() || undefined,
           }),
         },
@@ -546,6 +584,7 @@ export default function DynamicBookingPage() {
       if (created.payment_status === "PENDING") {
         // اسلات تا زمان ثبت کد پیگیری کارت‌به‌کارت در فرم پس‌زمینه باقی می‌ماند
         setTransferTrackingCode("");
+        setTouched((prev) => ({ ...prev, trackingCode: false }));
         setPendingPaymentBookingId(created.id);
         setPendingPaymentExpiresAt(created.expires_at || null);
       } else {
@@ -575,11 +614,8 @@ export default function DynamicBookingPage() {
     e.preventDefault();
     if (!pendingPaymentBookingId) return;
 
-    const cleanedTracking = toEnglishDigits(transferTrackingCode)
-      .replace(/\s+/g, "")
-      .trim();
-
-    if (cleanedTracking.length < 4) {
+    setTouched((prev) => ({ ...prev, trackingCode: true }));
+    if (!isTrackingValid) {
       setFormError("لطفاً کد پیگیری یا شماره ارجاع بانکی (حداقل ۴ رقم) را وارد کنید.");
       return;
     }
@@ -592,14 +628,14 @@ export default function DynamicBookingPage() {
         {
           method: "POST",
           body: JSON.stringify({
-            tracking_code: cleanedTracking,
+            tracking_code: cleanedTrackingValue,
             payment_method: "CARD_TO_CARD",
           }),
         },
         true
       );
       setConfirmedPaymentStatus(paid.payment_status || "PAID_HELD");
-      setConfirmedTrackingCode(cleanedTracking);
+      setConfirmedTrackingCode(cleanedTrackingValue);
       setConfirmedMeetingLink(paid.meeting_link || "");
       setSlots((prev) => prev.filter((s) => s.id !== (confirmedSlotSnapshot?.id ?? selectedSlotId)));
       setConfirmedBookingId(pendingPaymentBookingId);
@@ -632,6 +668,7 @@ export default function DynamicBookingPage() {
       setPendingPaymentExpiresAt(null);
       setConfirmedSlotSnapshot(null);
       setTransferTrackingCode("");
+      setTouched((prev) => ({ ...prev, trackingCode: false }));
       setFormError("پرداخت کارت‌به‌کارت لغو شد و نوبت ثبت نگردید.");
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 401) {
@@ -660,7 +697,30 @@ export default function DynamicBookingPage() {
     setSelectedSlotId(null);
     setNotes("");
     setFormError("");
+    setTouched({
+      clientName: false,
+      clientPhone: false,
+      clientEmail: false,
+      trackingCode: false,
+    });
   };
+
+  const getFieldInputClass = (hasError: boolean, extra = "") => {
+    const base = `w-full px-4 py-2.5 rounded-xl border text-base sm:text-sm focus:outline-none transition ${extra}`;
+    if (hasError) {
+      return isDark
+        ? `${base} bg-rose-500/5 border-rose-400/70 text-white placeholder:text-white/35 focus:border-rose-400`
+        : `${base} bg-rose-50/40 border-rose-400 text-[#04222B] placeholder:text-[#04222B]/35 focus:border-rose-500`;
+    }
+    return isDark
+      ? `${base} bg-white/5 border-white/15 text-white placeholder:text-white/35 focus:border-[#4FB8B4]`
+      : `${base} bg-white border-[#98D8D0]/60 text-[#04222B] placeholder:text-[#04222B]/35 focus:border-[#1D8B94]`;
+  };
+
+  const showNameError = touched.clientName && !isNameValid;
+  const showPhoneError = touched.clientPhone && !isPhoneValid;
+  const showEmailError = touched.clientEmail && !isEmailValid;
+  const showTrackingError = touched.trackingCode && !isTrackingValid;
 
   if (!isMounted) {
     return <div className="min-h-screen bg-transparent" />;
@@ -1490,7 +1550,7 @@ export default function DynamicBookingPage() {
 
             {/* مرحله ۳: فرم مشخصات مراجع و تایید نهایی */}
             {confirmedBookingId === null && step === 3 && selectedService && selectedSlot && (
-              <form onSubmit={handleConfirmBooking} className="space-y-4 text-right">
+              <form onSubmit={handleConfirmBooking} className="space-y-4 text-right" noValidate>
                 <div
                   className={
                     isDark
@@ -1538,14 +1598,19 @@ export default function DynamicBookingPage() {
                     <input
                       type="text"
                       value={clientName}
-                      onChange={(e) => setClientName(e.target.value)}
+                      onBlur={() => setTouched((prev) => ({ ...prev, clientName: true }))}
+                      onChange={(e) => {
+                        setClientName(e.target.value);
+                        clearErrorOnChange();
+                      }}
                       placeholder="مثلاً: سارا جلالی"
-                      className={
-                        isDark
-                          ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4]"
-                          : "w-full px-4 py-2.5 rounded-xl border bg-white border-[#98D8D0]/60 text-base sm:text-sm text-[#04222B] placeholder:text-[#04222B]/35 focus:outline-none focus:border-[#1D8B94]"
-                      }
+                      className={getFieldInputClass(showNameError)}
                     />
+                    {showNameError && (
+                      <p className={isDark ? "mt-1 text-[11px] text-rose-400" : "mt-1 text-[11px] text-rose-600"}>
+                        نام و نام خانوادگی باید حداقل ۲ کاراکتر باشد.
+                      </p>
+                    )}
                   </div>
 
                   <div>
@@ -1554,14 +1619,23 @@ export default function DynamicBookingPage() {
                       type="tel"
                       dir="ltr"
                       value={clientPhone}
-                      onChange={(e) => setClientPhone(e.target.value.replace(/[^0-9۰-۹٠-٩+\-\s]/g, ""))}
+                      onBlur={() => setTouched((prev) => ({ ...prev, clientPhone: true }))}
+                      onChange={(e) => {
+                        setClientPhone(e.target.value.replace(/[^0-9۰-۹٠-٩+\-\s]/g, ""));
+                        clearErrorOnChange();
+                      }}
                       placeholder="09123456789"
-                      className={
-                        isDark
-                          ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4] text-left"
-                          : "w-full px-4 py-2.5 rounded-xl border bg-white border-[#98D8D0]/60 text-base sm:text-sm text-[#04222B] placeholder:text-[#04222B]/35 focus:outline-none focus:border-[#1D8B94] text-left"
-                      }
+                      className={getFieldInputClass(showPhoneError, "text-left")}
                     />
+                    {showPhoneError ? (
+                      <p className={isDark ? "mt-1 text-[11px] text-rose-400" : "mt-1 text-[11px] text-rose-600"}>
+                        شماره موبایل باید معتبر و ۱۱ رقمی باشد (مثلاً 09123456789).
+                      </p>
+                    ) : clientPhone.length > 0 && isPhoneValid ? (
+                      <p className={isDark ? "mt-1 text-[11px] text-emerald-400" : "mt-1 text-[11px] text-emerald-700"}>
+                        ✓ شماره موبایل معتبر است
+                      </p>
+                    ) : null}
                   </div>
                 </div>
 
@@ -1571,14 +1645,19 @@ export default function DynamicBookingPage() {
                     type="email"
                     dir="ltr"
                     value={clientEmail}
-                    onChange={(e) => setClientEmail(e.target.value)}
+                    onBlur={() => setTouched((prev) => ({ ...prev, clientEmail: true }))}
+                    onChange={(e) => {
+                      setClientEmail(e.target.value);
+                      clearErrorOnChange();
+                    }}
                     placeholder="client@example.com"
-                    className={
-                      isDark
-                        ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4] text-left"
-                        : "w-full px-4 py-2.5 rounded-xl border bg-white border-[#98D8D0]/60 text-base sm:text-sm text-[#04222B] placeholder:text-[#04222B]/35 focus:outline-none focus:border-[#1D8B94] text-left"
-                    }
+                    className={getFieldInputClass(showEmailError, "text-left")}
                   />
+                  {showEmailError && (
+                    <p className={isDark ? "mt-1 text-[11px] text-rose-400" : "mt-1 text-[11px] text-rose-600"}>
+                      فرمت ایمیل واردشده صحیح نیست (مثلاً client@example.com).
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -1586,13 +1665,12 @@ export default function DynamicBookingPage() {
                   <textarea
                     rows={3}
                     value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
+                    onChange={(e) => {
+                      setNotes(e.target.value);
+                      clearErrorOnChange();
+                    }}
                     placeholder="موضوعی که می‌خواهید در جلسه مطرح کنید را بنویسید..."
-                    className={
-                      isDark
-                        ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4]"
-                        : "w-full px-4 py-2.5 rounded-xl border bg-white border-[#98D8D0]/60 text-base sm:text-sm text-[#04222B] placeholder:text-[#04222B]/35 focus:outline-none focus:border-[#1D8B94]"
-                    }
+                    className={getFieldInputClass(false)}
                   />
                 </div>
 
@@ -1616,6 +1694,7 @@ export default function DynamicBookingPage() {
 
                 {formError && (
                   <p
+                    role="alert"
                     className={
                       isDark
                         ? "text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 px-3 py-2 rounded-xl"
@@ -1642,15 +1721,20 @@ export default function DynamicBookingPage() {
                   <button
                     type="submit"
                     disabled={isSubmitting || isOwnerPreview}
-                    className="px-6 sm:px-7 py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] disabled:opacity-60 text-white shadow-lg cursor-pointer transition"
+                    className="px-6 sm:px-7 py-3 rounded-2xl text-xs sm:text-sm font-bold bg-[#1D8B94] hover:bg-[#4FB8B4] disabled:opacity-60 text-white shadow-lg cursor-pointer transition flex items-center justify-center gap-2"
                   >
-                    {isOwnerPreview
-                      ? "ثبت نوبت (در پیش‌نمایش غیرفعال)"
-                      : isSubmitting
-                      ? "در حال ثبت اولیه..."
-                      : selectedService.price > 0
-                      ? "ادامه و پرداخت کارت‌به‌کارت ←"
-                      : "تایید و ثبت نهایی نوبت ✓"}
+                    {isSubmitting && (
+                      <span className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+                    )}
+                    <span>
+                      {isOwnerPreview
+                        ? "ثبت نوبت (در پیش‌نمایش غیرفعال)"
+                        : isSubmitting
+                        ? "در حال ثبت اولیه..."
+                        : selectedService.price > 0
+                        ? "ادامه و پرداخت کارت‌به‌کارت ←"
+                        : "تایید و ثبت نهایی نوبت ✓"}
+                    </span>
                   </button>
                 </div>
               </form>
@@ -1969,6 +2053,7 @@ export default function DynamicBookingPage() {
             role="dialog"
             aria-modal="true"
             onSubmit={handleCardTransferSubmit}
+            noValidate
             className={
               isDark
                 ? "max-w-md w-full max-h-[90vh] overflow-y-auto p-4 sm:p-6 rounded-3xl border bg-[#04222B] border-white/20 space-y-4 shadow-2xl text-right"
@@ -2074,16 +2159,23 @@ export default function DynamicBookingPage() {
                 type="text"
                 dir="ltr"
                 value={transferTrackingCode}
-                onChange={(e) =>
-                  setTransferTrackingCode(e.target.value.replace(/[^0-9۰-۹٠-٩a-zA-Z\-]/g, ""))
-                }
+                onBlur={() => setTouched((prev) => ({ ...prev, trackingCode: true }))}
+                onChange={(e) => {
+                  setTransferTrackingCode(e.target.value.replace(/[^0-9۰-۹٠-٩a-zA-Z\-]/g, ""));
+                  clearErrorOnChange();
+                }}
                 placeholder="مثلاً: 48291045"
-                className={
-                  isDark
-                    ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4] text-left font-mono"
-                    : "w-full px-4 py-2.5 rounded-xl border bg-white border-[#98D8D0]/60 text-base sm:text-sm text-[#04222B] placeholder:text-[#04222B]/35 focus:outline-none focus:border-[#1D8B94] text-left font-mono"
-                }
+                className={getFieldInputClass(showTrackingError, "text-left font-mono")}
               />
+              {showTrackingError ? (
+                <p className={isDark ? "mt-1 text-[11px] text-rose-400" : "mt-1 text-[11px] text-rose-600"}>
+                  کد پیگیری بانکی باید حداقل ۴ رقم یا کاراکتر باشد.
+                </p>
+              ) : transferTrackingCode.length > 0 && isTrackingValid ? (
+                <p className={isDark ? "mt-1 text-[11px] text-emerald-400" : "mt-1 text-[11px] text-emerald-700"}>
+                  ✓ کد پیگیری قابل ثبت است
+                </p>
+              ) : null}
             </div>
 
             {/* یادآوری قوانین جریمه پلکانی */}
@@ -2093,6 +2185,7 @@ export default function DynamicBookingPage() {
 
             {formError && (
               <p
+                role="alert"
                 className={
                   isDark
                     ? "text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 px-3 py-2 rounded-xl"
@@ -2119,9 +2212,14 @@ export default function DynamicBookingPage() {
               <button
                 type="submit"
                 disabled={isProcessingPayment || paymentCountdownSeconds === 0}
-                className="w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white cursor-pointer transition shadow-md"
+                className="w-full sm:w-auto px-5 py-2.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white cursor-pointer transition shadow-md flex items-center justify-center gap-2"
               >
-                {isProcessingPayment ? "در حال ثبت واریز..." : "ثبت کد پیگیری و تایید رزرو ✓"}
+                {isProcessingPayment && (
+                  <span className="w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+                )}
+                <span>
+                  {isProcessingPayment ? "در حال ثبت واریز..." : "ثبت کد پیگیری و تایید رزرو ✓"}
+                </span>
               </button>
             </div>
           </form>
