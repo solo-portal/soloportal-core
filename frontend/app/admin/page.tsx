@@ -138,7 +138,7 @@ const ENTITY_TYPE_LABELS: Record<string, string> = {
 
 export default function AdminPanelPage() {
   const router = useRouter();
-  const [isDark, setIsDark] = useState(true);
+  const [isDark, setIsDark] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [bookingsLoading, setBookingsLoading] = useState(false);
