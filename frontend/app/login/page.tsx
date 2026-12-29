@@ -52,13 +52,13 @@ function LoginFormContent() {
   const [alreadySignedIn, setAlreadySignedIn] = useState<CachedUserInfo | null>(null);
 
   const getInitialMode = (): AuthMode => {
-  const urlMode = searchParams.get("mode");
-  if (urlMode === "login") return "login";
-  if (urlMode === "register") return "register";
-  if (urlMode === "otp" || urlMode === "email") return "email-login";
-  if (urlMode === "forgot") return "forgot-password";
-  return "register";
-};
+    const urlMode = searchParams.get("mode");
+    if (urlMode === "login") return "login";
+    if (urlMode === "register") return "register";
+    if (urlMode === "otp" || urlMode === "email") return "email-login";
+    if (urlMode === "forgot") return "forgot-password";
+    return "register";
+  };
 
   const [mode, setMode] = useState<AuthMode>(getInitialMode);
   const [registerStep, setRegisterStep] = useState<1 | 2>(1);
@@ -370,9 +370,9 @@ function LoginFormContent() {
     }
   };
 
- // if (!isMounted) {
- //   return <div className="min-h-screen bg-transparent" />;
- // }
+  // if (!isMounted) {
+  //   return <div className="min-h-screen bg-transparent" />;
+  // }
 
   const inputBaseClass = isDark
     ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4]"
@@ -426,33 +426,45 @@ function LoginFormContent() {
       <header
         className={
           isDark
-            ? "w-full border-b backdrop-blur-md sticky top-0 z-50 border-white/10 bg-[#04222B]/65"
-            : "w-full border-b backdrop-blur-md sticky top-0 z-50 border-white/60 bg-white/80"
+            ? "w-full border-b backdrop-blur-md sticky top-0 z-50 border-white/10 bg-[#04222B]/65 shadow-lg"
+            : "w-full border-b backdrop-blur-md sticky top-0 z-50 border-white/60 bg-white/80 shadow-sm"
         }
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3">
-          <Link href="/" className="flex items-center gap-2.5 sm:gap-3 shrink-0">
-            <div
+        <div className="w-full max-w-[1600px] mx-auto px-4 sm:px-8 lg:px-12 h-[72px] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-6">
+            <Link href="/" className="flex items-center gap-3 shrink-0">
+              <div
+                className={
+                  isDark
+                    ? "w-10 h-10 rounded-2xl border flex items-center justify-center font-bold text-lg bg-white/10 border-white/20 text-[#98D8D0]"
+                    : "w-10 h-10 rounded-2xl border flex items-center justify-center font-bold text-lg bg-[#1D8B94]/10 border-[#1D8B94]/20 text-[#1D8B94]"
+                }
+              >
+                س
+              </div>
+              <span
+                className={
+                  isDark
+                    ? "text-xl font-bold tracking-tight text-white whitespace-nowrap"
+                    : "text-xl font-bold tracking-tight text-[#04222B] whitespace-nowrap"
+                }
+              >
+                سولو<span className={isDark ? "text-[#98D8D0]" : "text-[#1D8B94]"}>پورتال</span>
+              </span>
+            </Link>
+            <Link
+              href="/book"
               className={
                 isDark
-                  ? "w-10 h-10 rounded-2xl border flex items-center justify-center font-bold text-lg bg-white/10 border-white/20 text-[#98D8D0]"
-                  : "w-10 h-10 rounded-2xl border flex items-center justify-center font-bold text-lg bg-[#1D8B94]/10 border-[#1D8B94]/20 text-[#1D8B94]"
+                  ? "hidden md:inline-block text-sm font-medium text-[#98D8D0] hover:text-white transition"
+                  : "hidden md:inline-block text-sm font-medium text-[#1D8B94] hover:text-[#04222B] transition"
               }
             >
-              س
-            </div>
-            <span
-              className={
-                isDark
-                  ? "text-xl font-bold tracking-tight text-white"
-                  : "text-xl font-bold tracking-tight text-[#04222B]"
-              }
-            >
-              سولو<span className={isDark ? "text-[#98D8D0]" : "text-[#1D8B94]"}>پورتال</span>
-            </span>
-          </Link>
+              فهرست متخصصان
+            </Link>
+          </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center justify-end gap-2 sm:gap-3">
             <button
               type="button"
               onClick={toggleTheme}
@@ -474,17 +486,6 @@ function LoginFormContent() {
                 </svg>
               )}
             </button>
-
-            <Link
-              href="/book"
-              className={
-                isDark
-                  ? "hidden sm:inline-block text-xs sm:text-sm font-medium px-3.5 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-[#98D8D0] whitespace-nowrap transition"
-                  : "hidden sm:inline-block text-xs sm:text-sm font-medium px-3.5 py-2 rounded-xl border border-[#1D8B94]/25 bg-white hover:bg-[#E2F4F0] text-[#1D8B94] whitespace-nowrap transition"
-              }
-            >
-              فهرست متخصصان
-            </Link>
 
             <Link
               href="/"

@@ -249,7 +249,7 @@ export default function HomePage() {
             : "w-full border-b backdrop-blur-md sticky top-0 z-50 border-white/60 bg-white/80 shadow-sm"
         }
       >
-        <div className="w-full max-w-[1600px] mx-auto px-4 sm:px-8 lg:px-12 py-3.5 sm:py-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="w-full max-w-[1600px] mx-auto px-4 sm:px-8 lg:px-12 h-[72px] flex items-center justify-between gap-3">
           <div className="flex items-center gap-6">
             <a href="/" className="flex items-center gap-3 shrink-0">
               <div
