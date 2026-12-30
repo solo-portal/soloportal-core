@@ -548,7 +548,7 @@ function LoginFormContent() {
       </header>
 
       {/* کارت مرکزی */}
-      <main className="page-transition max-w-md w-full mx-auto px-4 sm:px-6 py-8 sm:py-12 relative z-10">
+      <main className="max-w-md w-full mx-auto px-4 sm:px-6 py-8 sm:py-12 relative z-10">
         {alreadySignedIn ? (
           <div
             className={
@@ -686,7 +686,9 @@ function LoginFormContent() {
                   className={
                     registerStep === 1
                       ? "px-2.5 py-1 rounded-full font-bold bg-[#1D8B94] text-white"
-                      : "px-2.5 py-1 rounded-full font-bold bg-emerald-500/20 text-emerald-600"
+                      : isDark
+                      ? "px-2.5 py-1 rounded-full font-bold bg-emerald-500/20 text-emerald-400"
+                      : "px-2.5 py-1 rounded-full font-bold bg-emerald-500/15 text-emerald-700"
                   }
                 >
                   {registerStep === 1 ? "۱. مشخصات حساب" : "✓ ۱. مشخصات حساب"}

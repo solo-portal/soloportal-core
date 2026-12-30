@@ -52,7 +52,7 @@ const ITEMS_PER_PAGE = 6;
 
 export default function SpecialistsSearchPage() {
   const router = useRouter();
-  const [isDark, setIsDark] = useState<boolean>(true);
+  const [isDark, setIsDark] = useState<boolean>(false);
   const [isMounted, setIsMounted] = useState<boolean>(false);
   const [currentUser, setCurrentUser] = useState<StoredUser | null>(null);
 
