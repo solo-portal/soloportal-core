@@ -336,3 +336,182 @@ def test_inactive_host_subroutes_and_client_overlap_blocked(client, two_users):
         assert client.get(f"/api/v1/users/{host2_slug}/reviews").status_code == 404
     finally:
         _cleanup_email(host2_email)
+
+
+def test_admin_financial_alerts_payer_card_last4_and_escrow_settings(client, two_users):
+    """پوشش اعلان‌های مالی ادمین (واریز/لغو/اتمام)، ۴ رقم آخر کارت مبدا و تنظیمات کارت واسط."""
+    from app.models.notification import Notification
+    from app.models.platform_settings import (
+        DEFAULT_ESCROW_CARD_HOLDER,
+        DEFAULT_ESCROW_CARD_NUMBER,
+        PlatformSettings,
+    )
+    from app.models.time_slot import TimeSlot
+
+    slug = two_users["host"]["slug"]
+    host_h = two_users["host_headers"]
+    client_h = two_users["client_headers"]
+
+    uid = uuid.uuid4().hex[:8]
+    admin_email = f"admin_fin_{uid}@example.com"
+    admin_slug = f"admin-fin-{uid}"
+    pw = "AdminFinPass123!"
+    try:
+        assert (
+            client.post(
+                "/api/v1/users",
+                json={"email": admin_email, "full_name": "مدیر مالی تست", "slug": admin_slug, "password": pw},
+            ).status_code
+            == 201
+        )
+        with SessionLocal() as db:
+            adm = db.query(User).filter(User.email == admin_email).first()
+            assert adm is not None
+            adm.role = "admin"
+            adm.is_email_verified = True
+            db.commit()
+            admin_id = adm.id
+
+        admin_token = client.post(
+            "/api/v1/auth/login", json={"email": admin_email, "password": pw}
+        ).json()["access_token"]
+        admin_h = {"Authorization": f"Bearer {admin_token}"}
+
+        # ۱. بررسی اطلاعات عمومی کارت واسط و ویرایش آن فقط توسط ادمین
+        pub_info = client.get("/api/v1/platform/payment-info")
+        assert pub_info.status_code == 200
+        assert pub_info.json()["escrow_card_number"] == DEFAULT_ESCROW_CARD_NUMBER
+
+        assert (
+            client.put(
+                "/api/v1/admin/settings/payment",
+                json={"escrow_card_number": "6219861011223344", "escrow_card_holder": "کارت تستی"},
+                headers=client_h,
+            ).status_code
+            == 403
+        )
+        upd = client.put(
+            "/api/v1/admin/settings/payment",
+            json={"escrow_card_number": "6219861011223344", "escrow_card_holder": "کسرا باقری"},
+            headers=admin_h,
+        )
+        assert upd.status_code == 200
+        assert upd.json()["escrow_card_number"] == "6219-8610-1122-3344"
+        assert client.get("/api/v1/platform/payment-info").json()["escrow_card_holder"] == "کسرا باقری"
+
+        # ۲. رزرو و پرداخت همراه با ۴ رقم آخر کارت مبدا + بررسی اعلان مالی ادمین و تفکیک ۹۵٪/۵٪
+        srv = client.post(
+            f"/api/v1/users/{slug}/services",
+            json={"title": "مشاوره مالی", "duration_minutes": 30, "price": 200000},
+            headers=host_h,
+        ).json()
+        now = datetime.now(timezone.utc)
+        slot1 = client.post(
+            f"/api/v1/users/{slug}/slots",
+            json={
+                "service_id": srv["id"],
+                "start_time": (now + timedelta(hours=30)).isoformat(),
+                "end_time": (now + timedelta(hours=30, minutes=30)).isoformat(),
+            },
+            headers=host_h,
+        ).json()
+        slot2 = client.post(
+            f"/api/v1/users/{slug}/slots",
+            json={
+                "service_id": srv["id"],
+                "start_time": (now + timedelta(hours=40)).isoformat(),
+                "end_time": (now + timedelta(hours=40, minutes=30)).isoformat(),
+            },
+            headers=host_h,
+        ).json()
+
+        b1 = client.post(
+            "/api/v1/bookings",
+            json={
+                "slot_id": slot1["id"],
+                "service_id": srv["id"],
+                "client_name": "مراجع مالی",
+                "client_email": two_users["client"]["email"],
+                "client_phone": "09123334455",
+            },
+            headers=client_h,
+        ).json()
+        b2 = client.post(
+            "/api/v1/bookings",
+            json={
+                "slot_id": slot2["id"],
+                "service_id": srv["id"],
+                "client_name": "مراجع مالی",
+                "client_email": two_users["client"]["email"],
+                "client_phone": "09123334455",
+            },
+            headers=client_h,
+        ).json()
+
+        bad_last4 = client.post(
+            f"/api/v1/bookings/{b1['id']}/pay",
+            json={"tracking_code": f"FIN1-{uid}", "payer_card_last4": "12"},
+            headers=client_h,
+        )
+        assert bad_last4.status_code == 422
+
+        pay1 = client.post(
+            f"/api/v1/bookings/{b1['id']}/pay",
+            json={"tracking_code": f"FIN1-{uid}", "payer_card_last4": "۸۸۴۲"},
+            headers=client_h,
+        )
+        assert pay1.status_code == 200
+        assert pay1.json()["payer_card_last4"] == "8842"
+        assert pay1.json()["paid_at"] is not None
+
+        pay2 = client.post(
+            f"/api/v1/bookings/{b2['id']}/pay",
+            json={"tracking_code": f"FIN2-{uid}", "payer_card_last4": "1905"},
+            headers=client_h,
+        )
+        assert pay2.status_code == 200
+
+        adm_list = client.get("/api/v1/admin/bookings?q=8842", headers=admin_h)
+        assert adm_list.status_code == 200
+        rows = adm_list.json()
+        assert len(rows) == 1
+        assert rows[0]["payer_card_last4"] == "8842"
+        assert rows[0]["commission_amount"] == 10_000
+        assert rows[0]["host_net_payout"] == 190_000
+
+        # ۳. لغو b1 -> اعلان admin_refund_pending برای ادمین
+        cancel_res = client.request(
+            "DELETE",
+            f"/api/v1/bookings/{b1['id']}",
+            json={"reason": "تست اعلان ادمین", "refund_card": "6037991122334455"},
+            headers=client_h,
+        )
+        assert cancel_res.status_code == 200
+
+        # ۴. ثبت اتمام جلسه b2 -> اعلان admin_ready_for_settlement برای ادمین
+        with SessionLocal() as db:
+            s2 = db.get(TimeSlot, slot2["id"])
+            assert s2 is not None
+            s2.start_time = now - timedelta(hours=1)
+            s2.end_time = now - timedelta(minutes=30)
+            db.commit()
+        comp_res = client.post(f"/api/v1/bookings/{b2['id']}/complete", headers=host_h)
+        assert comp_res.status_code == 200
+
+        with SessionLocal() as db:
+            types = {
+                n.type
+                for n in db.query(Notification).filter(Notification.user_id == admin_id).all()
+            }
+        assert "admin_payment_received" in types
+        assert "admin_refund_pending" in types
+        assert "admin_ready_for_settlement" in types
+    finally:
+        with SessionLocal() as db:
+            cfg = db.get(PlatformSettings, 1)
+            if cfg:
+                cfg.escrow_card_number = DEFAULT_ESCROW_CARD_NUMBER
+                cfg.escrow_card_holder = DEFAULT_ESCROW_CARD_HOLDER
+                db.add(cfg)
+                db.commit()
+        _cleanup_email(admin_email)

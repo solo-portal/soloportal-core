@@ -3,10 +3,13 @@ from email.utils import formataddr, formatdate, make_msgid
 import html
 import logging
 import smtplib
+from fastapi import BackgroundTasks
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.notification import Notification
+from app.models.user import User
 
 logger = logging.getLogger("soloportal.notifications")
 
@@ -32,6 +35,56 @@ def create_notification(
     db.commit()
     db.refresh(notif)
     return notif
+
+
+def notify_all_admins(
+    db: Session,
+    background_tasks: BackgroundTasks | None,
+    *,
+    title: str,
+    message: str,
+    email_subject: str,
+    email_body: str,
+    notif_type: str = "admin_finance",
+    booking_id: int | None = None,
+) -> int:
+    """ارسال اعلان درون‌برنامه‌ای و ایمیل آنی به تمامی مدیران فعال سامانه در رویدادهای مالی."""
+    admins = list(
+        db.scalars(
+            select(User).where(
+                User.is_active.is_(True),
+                func.lower(User.role) == "admin",
+            )
+        ).all()
+    )
+    admin_emails: set[str] = set()
+    for admin in admins:
+        db.add(
+            Notification(
+                user_id=admin.id,
+                title=title,
+                message=message,
+                type=notif_type,
+                booking_id=booking_id,
+            )
+        )
+        if admin.email:
+            admin_emails.add(admin.email.lower().strip())
+    if admins:
+        db.commit()
+
+    # اطمینان از ارسال ایمیل به ایمیل‌های تعریف‌شده در ADMIN_EMAILS حتی اگر مدیر ثبت‌نام نکرده باشد
+    for configured_email in settings.admin_emails_set:
+        if configured_email:
+            admin_emails.add(configured_email)
+
+    for target_email in sorted(admin_emails):
+        if background_tasks is not None:
+            background_tasks.add_task(send_email_safe, target_email, email_subject, email_body)
+        else:
+            send_email_safe(target_email, email_subject, email_body)
+
+    return len(admins)
 
 
 def _build_rtl_html_email(subject: str, body: str) -> str:

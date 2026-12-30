@@ -10,20 +10,125 @@ from app.crud.time_slot import ensure_utc
 from app.db.session import get_db
 from app.models.auth_security import AuditLog
 from app.models.booking import Booking
+from app.models.platform_settings import (
+    DEFAULT_COMMISSION_PERCENT,
+    DEFAULT_ESCROW_CARD_HOLDER,
+    DEFAULT_ESCROW_CARD_NUMBER,
+    PlatformSettings,
+)
 from app.models.service import Service
 from app.models.time_slot import TimeSlot
 from app.models.user import User
 from app.schemas.booking import AdminSettlementRequest
+from app.schemas.user import _validate_bank_card_value
 from app.services.audit import log_audit_event
 from app.services.notifications import create_notification, send_email_safe
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+platform_router = APIRouter(prefix="/platform", tags=["platform"])
 
 
 class AdminUserUpdateRequest(BaseModel):
     role: str | None = Field(default=None, pattern="^(user|admin)$")
     is_active: bool | None = None
     is_email_verified: bool | None = None
+
+
+class PlatformPaymentSettingsUpdate(BaseModel):
+    escrow_card_number: str = Field(..., min_length=16, max_length=25)
+    escrow_card_holder: str = Field(..., min_length=2, max_length=150)
+
+    def normalized(self) -> tuple[str, str]:
+        card = _validate_bank_card_value(self.escrow_card_number)
+        if not card:
+            raise ValueError("شماره کارت حساب واسط باید دقیقاً ۱۶ رقم باشد.")
+        holder = self.escrow_card_holder.strip()
+        if len(holder) < 2:
+            raise ValueError("نام صاحب حساب واسط باید حداقل ۲ کاراکتر باشد.")
+        return card, holder
+
+
+def _get_or_create_platform_settings(db: Session) -> PlatformSettings:
+    row = db.get(PlatformSettings, 1)
+    if row is None:
+        row = PlatformSettings(
+            id=1,
+            escrow_card_number=DEFAULT_ESCROW_CARD_NUMBER,
+            escrow_card_holder=DEFAULT_ESCROW_CARD_HOLDER,
+            commission_percent=DEFAULT_COMMISSION_PERCENT,
+        )
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+    return row
+
+
+@platform_router.get("/payment-info")
+def get_public_platform_payment_info(db: Session = Depends(get_db)):
+    """دریافت مشخصات زنده حساب واسط پلتفرم برای نمایش در فرم پرداخت مراجعان."""
+    cfg = _get_or_create_platform_settings(db)
+    return {
+        "escrow_card_number": cfg.escrow_card_number,
+        "escrow_card_holder": cfg.escrow_card_holder,
+        "commission_percent": cfg.commission_percent,
+    }
+
+
+@router.get("/settings/payment")
+def admin_get_payment_settings(
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(get_current_admin_user),
+):
+    """مشاهده تنظیمات حساب واسط در پنل مدیریت."""
+    cfg = _get_or_create_platform_settings(db)
+    return {
+        "escrow_card_number": cfg.escrow_card_number,
+        "escrow_card_holder": cfg.escrow_card_holder,
+        "commission_percent": cfg.commission_percent,
+        "updated_at": cfg.updated_at,
+    }
+
+
+@router.put("/settings/payment")
+def admin_update_payment_settings(
+    payload: PlatformPaymentSettingsUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(get_current_admin_user),
+):
+    """به‌روزرسانی شماره کارت و نام صاحب حساب واسط توسط مدیر سیستم."""
+    try:
+        card, holder = payload.normalized()
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+    cfg = _get_or_create_platform_settings(db)
+    cfg.escrow_card_number = card
+    cfg.escrow_card_holder = holder
+    cfg.updated_at = datetime.now(timezone.utc)
+    db.add(cfg)
+    db.commit()
+    db.refresh(cfg)
+
+    log_audit_event(
+        db,
+        actor_id=admin_user.id,
+        action="admin.payment_settings_updated",
+        entity_type="platform_settings",
+        entity_id=1,
+        details={"escrow_card_last4": card[-4:], "escrow_card_holder": holder},
+        ip_address=get_client_ip(request),
+    )
+    return {
+        "message": "مشخصات حساب واسط با موفقیت ذخیره شد.",
+        "escrow_card_number": cfg.escrow_card_number,
+        "escrow_card_holder": cfg.escrow_card_holder,
+        "commission_percent": cfg.commission_percent,
+        "updated_at": cfg.updated_at,
+    }
 
 
 @router.get("/overview")
@@ -90,6 +195,17 @@ def admin_platform_overview(
         )
         or 0
     )
+    total_penalty_income = (
+        db.scalar(
+            select(func.coalesce(func.sum(Booking.penalty_amount), 0)).where(
+                Booking.status == "CANCELLED",
+                Booking.penalty_amount > 0,
+            )
+        )
+        or 0
+    )
+    held_fee_estimate = round(int(held_amount) * 0.05)
+    released_fee_earned = round(int(released_amount) * 0.05)
     total_gross = int(held_amount) + int(released_amount)
     platform_fee_estimate = round(total_gross * 0.05)
 
@@ -100,10 +216,13 @@ def admin_platform_overview(
         "total_bookings": int(total_bookings),
         "held_amount": int(held_amount),
         "held_count": int(held_count),
+        "held_fee_estimate": int(held_fee_estimate),
         "released_amount": int(released_amount),
+        "released_fee_earned": int(released_fee_earned),
         "refund_pending_amount": int(refund_pending_amount),
         "refund_pending_count": int(refund_pending_count),
         "refunded_amount": int(refunded_amount),
+        "total_penalty_income": int(total_penalty_income),
         "platform_fee_estimate": int(platform_fee_estimate),
     }
 
@@ -136,42 +255,55 @@ def admin_list_bookings(
             or_(
                 Booking.client_name.ilike(pat),
                 Booking.client_email.ilike(pat),
+                Booking.client_phone.ilike(pat),
                 Booking.tracking_code.ilike(pat),
+                Booking.payer_card_last4.ilike(pat),
                 Booking.settlement_reference.ilike(pat),
+                Booking.slot.has(TimeSlot.user.has(User.full_name.ilike(pat))),
             )
         )
     rows = list(db.scalars(stmt).all())
-    return [
-        {
-            "id": b.id,
-            "code": f"SP-{b.id}",
-            "status": b.status,
-            "payment_status": b.payment_status,
-            "price_snapshot": b.price_snapshot,
-            "amount_paid": b.amount_paid,
-            "penalty_amount": b.penalty_amount,
-            "refund_amount": b.refund_amount,
-            "tracking_code": b.tracking_code,
-            "payment_method": b.payment_method,
-            "client_name": b.client_name,
-            "client_email": b.client_email,
-            "client_phone": b.client_phone,
-            "client_refund_card": b.client_refund_card,
-            "cancel_reason": b.cancel_reason,
-            "host_id": b.slot.user.id if b.slot and b.slot.user else None,
-            "host_name": b.slot.user.full_name if b.slot and b.slot.user else "—",
-            "host_slug": b.slot.user.slug if b.slot and b.slot.user else "",
-            "host_bank_card_number": b.slot.user.bank_card_number if b.slot and b.slot.user else None,
-            "host_bank_card_holder": b.slot.user.bank_card_holder if b.slot and b.slot.user else None,
-            "service_title": b.slot.service.title if b.slot and b.slot.service else "—",
-            "start_time": b.slot.start_time if b.slot else None,
-            "completed_at": b.completed_at,
-            "settled_at": b.settled_at,
-            "settlement_reference": b.settlement_reference,
-            "created_at": b.created_at,
-        }
-        for b in rows
-    ]
+    result = []
+    for b in rows:
+        gross = int(b.amount_paid or 0)
+        is_paid_escrow = (b.payment_status or "").upper() in ("PAID", "PAID_HELD", "RELEASED") and gross > 0
+        commission_amount = round(gross * 0.05) if is_paid_escrow else 0
+        host_net_payout = max(0, gross - commission_amount) if is_paid_escrow else 0
+        result.append(
+            {
+                "id": b.id,
+                "code": f"SP-{b.id}",
+                "status": b.status,
+                "payment_status": b.payment_status,
+                "price_snapshot": b.price_snapshot,
+                "amount_paid": b.amount_paid,
+                "commission_amount": commission_amount,
+                "host_net_payout": host_net_payout,
+                "penalty_amount": b.penalty_amount,
+                "refund_amount": b.refund_amount,
+                "tracking_code": b.tracking_code,
+                "payer_card_last4": b.payer_card_last4,
+                "paid_at": b.paid_at,
+                "payment_method": b.payment_method,
+                "client_name": b.client_name,
+                "client_email": b.client_email,
+                "client_phone": b.client_phone,
+                "client_refund_card": b.client_refund_card,
+                "cancel_reason": b.cancel_reason,
+                "host_id": b.slot.user.id if b.slot and b.slot.user else None,
+                "host_name": b.slot.user.full_name if b.slot and b.slot.user else "—",
+                "host_slug": b.slot.user.slug if b.slot and b.slot.user else "",
+                "host_bank_card_number": b.slot.user.bank_card_number if b.slot and b.slot.user else None,
+                "host_bank_card_holder": b.slot.user.bank_card_holder if b.slot and b.slot.user else None,
+                "service_title": b.slot.service.title if b.slot and b.slot.service else "—",
+                "start_time": b.slot.start_time if b.slot else None,
+                "completed_at": b.completed_at,
+                "settled_at": b.settled_at,
+                "settlement_reference": b.settlement_reference,
+                "created_at": b.created_at,
+            }
+        )
+    return result
 
 
 @router.post("/bookings/{booking_id}/release")

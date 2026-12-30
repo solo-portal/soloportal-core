@@ -59,6 +59,7 @@ def normalize_tracking_code_key(code: str) -> str:
 
 class BookingPaymentRequest(BaseModel):
     tracking_code: str | None = Field(default=None, max_length=100)
+    payer_card_last4: str | None = Field(default=None, max_length=10)
     payment_method: str | None = Field(default="CARD_TO_CARD", max_length=50)
 
     @field_validator("tracking_code")
@@ -71,6 +72,18 @@ class BookingPaymentRequest(BaseModel):
             return None
         if len(cleaned) < 4:
             raise ValueError("کد پیگیری بانکی باید حداقل ۴ کاراکتر باشد.")
+        return cleaned
+
+    @field_validator("payer_card_last4")
+    @classmethod
+    def validate_payer_card_last4(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = "".join(ch for ch in v.translate(_PERSIAN_DIGITS) if ch.isdigit())
+        if not cleaned:
+            return None
+        if len(cleaned) != 4:
+            raise ValueError("۴ رقم آخر کارت مبدا باید دقیقاً ۴ رقم عددی باشد.")
         return cleaned
 
     @field_validator("payment_method")
@@ -121,6 +134,8 @@ class BookingRead(BaseModel):
     price_snapshot: int = 0
     amount_paid: int = 0
     tracking_code: str | None = None
+    payer_card_last4: str | None = None
+    paid_at: datetime | None = None
     payment_method: str | None = None
     penalty_amount: int = 0
     refund_amount: int = 0

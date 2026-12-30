@@ -128,6 +128,8 @@ interface BookingItem {
   price_snapshot?: number;
   amount_paid?: number;
   tracking_code?: string | null;
+  payer_card_last4?: string | null;
+  paid_at?: string | null;
   penalty_amount?: number;
   refund_amount?: number;
   client_refund_card?: string | null;
@@ -325,7 +327,10 @@ export default function FreelancerDashboardPage() {
   const [busyBookingId, setBusyBookingId] = useState<number | null>(null);
   const [bookingToPay, setBookingToPay] = useState<BookingItem | null>(null);
   const [dashboardTrackingCode, setDashboardTrackingCode] = useState<string>("");
+  const [dashboardPayerCardLast4, setDashboardPayerCardLast4] = useState<string>("");
   const [isDashboardCardCopied, setIsDashboardCardCopied] = useState<boolean>(false);
+  const [platformCardNumber, setPlatformCardNumber] = useState<string>(PLATFORM_CARD_NUMBER);
+  const [platformCardHolder, setPlatformCardHolder] = useState<string>(PLATFORM_CARD_HOLDER);
 
   // وضعیت‌های مدیریت خدمات
   const [services, setServices] = useState<DashboardService[]>([]);
@@ -598,6 +603,18 @@ export default function FreelancerDashboardPage() {
         ).catch(() => ({ items: [], unread_count: 0 })),
         apiRequest<SessionItem[]>("/auth/sessions", { method: "GET" }, true).catch(() => []),
       ]);
+
+      apiRequest<{ escrow_card_number?: string; escrow_card_holder?: string }>(
+        "/platform/payment-info",
+        { method: "GET" }
+      )
+        .then((cfg) => {
+          if (cfg?.escrow_card_number) setPlatformCardNumber(cfg.escrow_card_number);
+          if (cfg?.escrow_card_holder) setPlatformCardHolder(cfg.escrow_card_holder);
+        })
+        .catch(() => {
+          // نادیده گرفتن و حفظ مقدار پیش‌فرض
+        });
 
       setActiveSessions(Array.isArray(sessionsRes) ? sessionsRes : []);
       setNotifications(Array.isArray(notifsRes?.items) ? notifsRes.items : []);
@@ -1585,7 +1602,7 @@ export default function FreelancerDashboardPage() {
 
   const handleCopyDashboardCardNumber = async () => {
     try {
-      await navigator.clipboard.writeText(PLATFORM_CARD_NUMBER.replace(/-/g, ""));
+      await navigator.clipboard.writeText(platformCardNumber.replace(/-/g, ""));
       setIsDashboardCardCopied(true);
       setTimeout(() => setIsDashboardCardCopied(false), 2000);
     } catch {
@@ -1596,6 +1613,12 @@ export default function FreelancerDashboardPage() {
   const handleSubmitDashboardCardPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bookingToPay) return;
+
+    const cleanedLast4 = toEnglishDigits(dashboardPayerCardLast4).replace(/\D/g, "").slice(0, 4);
+    if (cleanedLast4.length !== 4) {
+      setModalError("لطفاً ۴ رقم آخر کارت بانکی مبدا (کارتی که با آن واریز کرده‌اید) را وارد کنید.");
+      return;
+    }
 
     const cleanedTracking = toEnglishDigits(dashboardTrackingCode)
       .replace(/\s+/g, "")
@@ -1616,6 +1639,7 @@ export default function FreelancerDashboardPage() {
           method: "POST",
           body: JSON.stringify({
             tracking_code: cleanedTracking,
+            payer_card_last4: cleanedLast4,
             payment_method: "CARD_TO_CARD",
           }),
         },
@@ -1629,6 +1653,7 @@ export default function FreelancerDashboardPage() {
                 payment_status: updated.payment_status || "PAID_HELD",
                 amount_paid: updated.amount_paid ?? item.price,
                 tracking_code: cleanedTracking,
+                payer_card_last4: cleanedLast4,
                 meeting_link: updated.meeting_link ?? item.meeting_link,
               }
             : item
@@ -1636,6 +1661,7 @@ export default function FreelancerDashboardPage() {
       );
       setBookingToPay(null);
       setDashboardTrackingCode("");
+      setDashboardPayerCardLast4("");
     } catch (err: unknown) {
       setModalError(
         err instanceof Error ? err.message : "خطا در ثبت اطلاعات واریز کارت‌به‌کارت"
@@ -3474,6 +3500,7 @@ export default function FreelancerDashboardPage() {
                                   onClick={() => {
                                     setModalError("");
                                     setDashboardTrackingCode("");
+                                    setDashboardPayerCardLast4("");
                                     setIsDashboardCardCopied(false);
                                     setBookingToPay(b);
                                   }}
@@ -3646,9 +3673,9 @@ export default function FreelancerDashboardPage() {
                     <thead>
                       <tr className={isDark ? "border-b border-white/10 text-[#98D8D0]/80" : "border-b border-[#98D8D0]/40 text-[#0A3D4A]/80"}>
                         <th className="w-14 py-3 px-2 font-semibold truncate">ردیف</th>
-                        <th className="w-44 py-3 px-2 font-semibold truncate">متخصص و خدمت</th>
-                        <th className="w-28 py-3 px-2 font-semibold truncate">مبلغ</th>
-                        <th className="w-36 py-3 px-2 font-semibold truncate">زمان جلسه</th>
+                        <th className="w-40 py-3 px-2 font-semibold truncate">متخصص و خدمت</th>
+                        <th className="w-32 py-3 px-2 font-semibold truncate">مبلغ و پیگیری</th>
+                        <th className="w-40 py-3 px-2 font-semibold truncate">زمان جلسه</th>
                         <th className="w-28 py-3 px-2 font-semibold">وضعیت</th>
                         <th className="py-3 px-2 font-semibold">عملیات</th>
                       </tr>
@@ -3706,9 +3733,14 @@ export default function FreelancerDashboardPage() {
                                   </span>
                                 );
                               })()}
+                              {b.tracking_code && (
+                                <span dir="ltr" className="text-[10px] font-mono opacity-70 text-right truncate">
+                                  فیش: {b.tracking_code}
+                                </span>
+                              )}
                             </div>
                           </td>
-                          <td className="py-3.5 px-2 truncate" title={formatDateTime(b.start_time)}>
+                          <td className="py-3.5 px-2 text-xs leading-relaxed" title={formatDateTime(b.start_time)}>
                             {formatDateTime(b.start_time)}
                           </td>
                           <td className="py-3.5 px-2">
@@ -3725,6 +3757,7 @@ export default function FreelancerDashboardPage() {
                                   onClick={() => {
                                     setModalError("");
                                     setDashboardTrackingCode("");
+                                    setDashboardPayerCardLast4("");
                                     setIsDashboardCardCopied(false);
                                     setBookingToPay(b);
                                   }}
@@ -6724,7 +6757,7 @@ export default function FreelancerDashboardPage() {
             >
               <div className="flex items-center justify-between text-[11px] opacity-80">
                 <span>شماره کارت جهت واریز:</span>
-                <span>{PLATFORM_CARD_HOLDER}</span>
+                <span>{platformCardHolder}</span>
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span
@@ -6735,7 +6768,7 @@ export default function FreelancerDashboardPage() {
                       : "font-mono text-base sm:text-lg font-extrabold tracking-wider text-[#04222B]"
                   }
                 >
-                  {PLATFORM_CARD_NUMBER}
+                  {platformCardNumber}
                 </span>
                 <button
                   type="button"
@@ -6776,25 +6809,52 @@ export default function FreelancerDashboardPage() {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold mb-1.5">
-                کد پیگیری / شماره ارجاع بانکی *
-              </label>
-              <input
-                type="text"
-                dir="ltr"
-                value={dashboardTrackingCode}
-                onChange={(e) => {
-                  setModalError("");
-                  setDashboardTrackingCode(e.target.value.replace(/[^0-9۰-۹٠-٩a-zA-Z\-]/g, ""));
-                }}
-                placeholder="مثلاً: 48291045"
-                className={
-                  isDark
-                    ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4] text-left font-mono"
-                    : "w-full px-4 py-2.5 rounded-xl border bg-white border-[#98D8D0]/60 text-base sm:text-sm text-[#04222B] placeholder:text-[#04222B]/35 focus:outline-none focus:border-[#1D8B94] text-left font-mono"
-                }
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1.5">
+                  ۴ رقم آخر کارت مبدا *
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  dir="ltr"
+                  value={dashboardPayerCardLast4}
+                  onChange={(e) => {
+                    setModalError("");
+                    setDashboardPayerCardLast4(
+                      toEnglishDigits(e.target.value).replace(/\D/g, "").slice(0, 4)
+                    );
+                  }}
+                  placeholder="مثلاً: 7411"
+                  className={
+                    isDark
+                      ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4] text-center font-mono tracking-[0.25em]"
+                      : "w-full px-4 py-2.5 rounded-xl border bg-white border-[#98D8D0]/60 text-base sm:text-sm text-[#04222B] placeholder:text-[#04222B]/35 focus:outline-none focus:border-[#1D8B94] text-center font-mono tracking-[0.25em]"
+                  }
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1.5">
+                  کد پیگیری بانکی *
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={dashboardTrackingCode}
+                  onChange={(e) => {
+                    setModalError("");
+                    setDashboardTrackingCode(e.target.value.replace(/[^0-9۰-۹٠-٩a-zA-Z\-]/g, ""));
+                  }}
+                  placeholder="مثلاً: 48291045"
+                  className={
+                    isDark
+                      ? "w-full px-4 py-2.5 rounded-xl border bg-white/5 border-white/15 text-base sm:text-sm text-white placeholder:text-white/35 focus:outline-none focus:border-[#4FB8B4] text-left font-mono"
+                      : "w-full px-4 py-2.5 rounded-xl border bg-white border-[#98D8D0]/60 text-base sm:text-sm text-[#04222B] placeholder:text-[#04222B]/35 focus:outline-none focus:border-[#1D8B94] text-left font-mono"
+                  }
+                />
+              </div>
             </div>
 
             <p className="text-[11px] opacity-75 leading-relaxed">

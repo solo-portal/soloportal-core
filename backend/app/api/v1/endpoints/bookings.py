@@ -34,7 +34,7 @@ from app.schemas.booking import (
 )
 from app.schemas.review import ReviewCreate, ReviewRead
 from app.services.audit import log_audit_event
-from app.services.notifications import create_notification, send_email_safe
+from app.services.notifications import create_notification, notify_all_admins, send_email_safe
 
 router = APIRouter(prefix="/bookings", tags=["bookings"])
 
@@ -386,6 +386,39 @@ def delete_booking(
                 f"نوبت SP-{booking.id} توسط {'مراجع' if requested_by == 'client' else 'متخصص'} لغو شد و بازه زمانی آزاد گردید.",
             )
 
+    if cancelled.payment_status == "REFUND_PENDING" and cancelled.amount_paid > 0:
+        host_name = booking.slot.user.full_name if booking.slot and booking.slot.user else "نامشخص"
+        refund_card_label = cancelled.client_refund_card or "ثبت نشده (تماس با مراجع)"
+        payer_last4_label = f"****-{cancelled.payer_card_last4}" if cancelled.payer_card_last4 else "ثبت نشده"
+        actor_fa = "مراجع" if requested_by == "client" else "متخصص"
+        reason_line = f"\nعلت لغو: {cancelled.cancel_reason}" if cancelled.cancel_reason else ""
+        notify_all_admins(
+            db,
+            background_tasks,
+            title=f"[صف بازگشت وجه] لغو نوبت پولی SP-{cancelled.id}",
+            message=(
+                f"نوبت SP-{cancelled.id} توسط {actor_fa} لغو شد. مبلغ قابل بازگشت به {cancelled.client_name}: "
+                f"{cancelled.refund_amount:,} تومان (جریمه: {cancelled.penalty_amount:,} تومان) | "
+                f"کارت بازگشت: {refund_card_label}"
+            ),
+            email_subject=f"[مدیریت مالی] بازگشت وجه نوبت لغوشده SP-{cancelled.id} ({cancelled.refund_amount:,} تومان)",
+            email_body=(
+                f"گزارش صف بازگشت وجه برای ادمین:\n"
+                f"کد نوبت: SP-{cancelled.id}\n"
+                f"لغوشده توسط: {actor_fa}\n"
+                f"متخصص: {host_name}\n"
+                f"مراجع (دریافت‌کننده بازگشت وجه): {cancelled.client_name} | موبایل: {cancelled.client_phone}\n"
+                f"کد پیگیری واریز اولیه: {cancelled.tracking_code or '—'} | کارت مبدا: {payer_last4_label}\n"
+                f"مبلغ کل واریزی: {cancelled.amount_paid:,} تومان\n"
+                f"جریمه کسرشده: {cancelled.penalty_amount:,} تومان\n"
+                f"مبلغ دقیق قابل بازگشت به مراجع: {cancelled.refund_amount:,} تومان\n"
+                f"شماره کارت بازگشت وجه مراجع: {refund_card_label}{reason_line}\n"
+                f"برای ثبت مرجع واریز، به پنل مدیریت (/admin) مراجعه کنید."
+            ),
+            notif_type="admin_refund_pending",
+            booking_id=cancelled.id,
+        )
+
     return {
         "message": "رزرو با موفقیت لغو شد و بازه زمانی آزاد گردید.",
         "booking_id": cancelled.id,
@@ -485,6 +518,27 @@ def approve_booking_cancellation(
             requester_email,
             f"تایید لغو نوبت (SP-{booking.id})",
             f"درخواست لغو نوبت SP-{booking.id} تایید نهایی شد.",
+        )
+
+    if cancelled.payment_status == "REFUND_PENDING" and cancelled.amount_paid > 0:
+        refund_card_label = cancelled.client_refund_card or "ثبت نشده"
+        notify_all_admins(
+            db,
+            background_tasks,
+            title=f"[صف بازگشت وجه] تایید لغو نوبت SP-{cancelled.id}",
+            message=(
+                f"لغو نوبت پولی SP-{cancelled.id} نهایی شد. مبلغ قابل بازگشت به {cancelled.client_name}: "
+                f"{cancelled.refund_amount:,} تومان | کارت بازگشت: {refund_card_label}"
+            ),
+            email_subject=f"[مدیریت مالی] بازگشت وجه نوبت SP-{cancelled.id} ({cancelled.refund_amount:,} تومان)",
+            email_body=(
+                f"نوبت پولی SP-{cancelled.id} لغو و وارد صف بازگشت وجه شد.\n"
+                f"مراجع: {cancelled.client_name} ({cancelled.client_phone})\n"
+                f"مبلغ قابل بازگشت: {cancelled.refund_amount:,} تومان (جریمه: {cancelled.penalty_amount:,} تومان)\n"
+                f"شماره کارت بازگشت وجه: {refund_card_label}"
+            ),
+            notif_type="admin_refund_pending",
+            booking_id=cancelled.id,
         )
 
     return {
@@ -709,6 +763,8 @@ def pay_booking_sandbox(
     booking.amount_paid = price
     booking.expires_at = None
     booking.tracking_code = tracking_code
+    booking.payer_card_last4 = payload.payer_card_last4 if payload else None
+    booking.paid_at = now
     booking.payment_method = payment_method
     if not booking.meeting_link and booking.slot.service and booking.slot.service.meeting_link:
         booking.meeting_link = booking.slot.service.meeting_link
@@ -744,6 +800,47 @@ def pay_booking_sandbox(
             f"سلام {booking.client_name}،\nپرداخت شما برای «{service_title}» با کد SP-{booking.id} در حساب واسط امن ثبت شد{tracking_suffix}."
             + (f"\nلینک جلسه آنلاین: {booking.meeting_link}" if booking.meeting_link else ""),
         )
+
+    # اطلاع‌رسانی آنی (اعلان + ایمیل) به ادمین‌ها همراه با مشخصات کامل مبدا و مقصد وجه
+    platform_fee = round(price * 0.05)
+    host_net_payout = max(0, price - platform_fee)
+    host_user = booking.slot.user if booking.slot else None
+    host_name = host_user.full_name if host_user else "نامشخص"
+    host_card = (
+        f"{host_user.bank_card_number} ({host_user.bank_card_holder or host_name})"
+        if host_user and host_user.bank_card_number
+        else "هنوز توسط متخصص ثبت نشده"
+    )
+    payer_last4_text = f"****-{booking.payer_card_last4}" if booking.payer_card_last4 else "ثبت نشده"
+    notify_all_admins(
+        db,
+        background_tasks,
+        title=f"[واریز جدید به حساب واسط] نوبت SP-{booking.id}",
+        message=(
+            f"مبلغ {price:,} تومان از {booking.client_name} (کارت مبدا: {payer_last4_text} | فیش: {tracking_code}) "
+            f"بابت «{service_title}» ثبت شد. مقصد تسویه: {host_name} ({host_card}) | سهم متخصص: {host_net_payout:,} تومان"
+        ),
+        email_subject=f"[مدیریت مالی] واریز جدید به حساب واسط — SP-{booking.id} ({price:,} تومان)",
+        email_body=(
+            f"گزارش واریز جدید به حساب واسط (مبدا ← مقصد):\n"
+            f"کد نوبت: SP-{booking.id}\n"
+            f"خدمت: {service_title}\n"
+            f"--- مبدا (پرداخت‌کننده) ---\n"
+            f"نام مراجع: {booking.client_name}\n"
+            f"موبایل: {booking.client_phone} | ایمیل: {booking.client_email}\n"
+            f"۴ رقم آخر کارت مبدا: {payer_last4_text}\n"
+            f"کد پیگیری بانکی: {tracking_code}\n"
+            f"مبلغ واریزی: {price:,} تومان\n"
+            f"--- مقصد (متخصص) ---\n"
+            f"نام متخصص: {host_name}\n"
+            f"شماره کارت تسویه متخصص: {host_card}\n"
+            f"سهم خالص متخصص (۹۵٪): {host_net_payout:,} تومان\n"
+            f"کارمزد پلتفرم (۵٪): {platform_fee:,} تومان\n"
+            f"برای بررسی و تسویه پس از برگزاری جلسه، به پنل مدیریت (/admin) مراجعه کنید."
+        ),
+        notif_type="admin_payment_received",
+        booking_id=booking.id,
+    )
 
     return booking
 
@@ -941,6 +1038,39 @@ def mark_booking_completed(
             f"تکمیل جلسه (SP-{booking.id})",
             f"سلام {booking.client_name}،\nجلسه «{service_title}» شما به عنوان انجام‌شده ثبت شد. می‌توانید در داشبورد خود امتیاز و نظر ثبت کنید.",
         )
+    if (booking.payment_status or "").upper() == "PAID_HELD" and booking.amount_paid > 0:
+        platform_fee = round(booking.amount_paid * 0.05)
+        host_net_payout = max(0, booking.amount_paid - platform_fee)
+        host_user = booking.slot.user if booking.slot else None
+        host_name = host_user.full_name if host_user else "نامشخص"
+        host_card = (
+            f"{host_user.bank_card_number} ({host_user.bank_card_holder or host_name})"
+            if host_user and host_user.bank_card_number
+            else "هنوز توسط متخصص ثبت نشده"
+        )
+        notify_all_admins(
+            db,
+            background_tasks,
+            title=f"[آماده تسویه] اتمام جلسه SP-{booking.id}",
+            message=(
+                f"جلسه «{service_title}» (SP-{booking.id}) توسط {host_name} انجام‌شده ثبت شد. "
+                f"مبلغ خالص آماده واریز (۹۵٪): {host_net_payout:,} تومان به کارت {host_card}"
+            ),
+            email_subject=f"[مدیریت مالی] جلسه SP-{booking.id} برگزار شد — آماده تسویه ({host_net_payout:,} تومان)",
+            email_body=(
+                f"جلسه پولی SP-{booking.id} توسط متخصص انجام‌شده ثبت شد و آماده آزادسازی و تسویه است:\n"
+                f"خدمت: {service_title}\n"
+                f"متخصص (مقصد تسویه): {host_name}\n"
+                f"شماره کارت تسویه متخصص: {host_card}\n"
+                f"مبلغ کل امانی: {booking.amount_paid:,} تومان\n"
+                f"سهم خالص متخصص (۹۵٪): {host_net_payout:,} تومان\n"
+                f"کارمزد پلتفرم (۵٪): {platform_fee:,} تومان\n"
+                f"برای آزادسازی وجه و ثبت کد مرجع بانکی، وارد پنل مدیریت (/admin) شوید."
+            ),
+            notif_type="admin_ready_for_settlement",
+            booking_id=booking.id,
+        )
+
     log_audit_event(
         db,
         actor_id=current_user.id,

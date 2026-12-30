@@ -6,6 +6,7 @@ from app.models.booking import Booking
 from app.models.notification import Notification
 from app.models.review import Review
 from app.models.auth_security import OTPCode, RefreshToken, AuditLog
+from app.models.platform_settings import PlatformSettings
 
 __all__ = [
     "Base",
@@ -18,4 +19,5 @@ __all__ = [
     "OTPCode",
     "RefreshToken",
     "AuditLog",
+    "PlatformSettings",
 ]

@@ -116,12 +116,18 @@ export default function DynamicBookingPage() {
     clientPhone: boolean;
     clientEmail: boolean;
     trackingCode: boolean;
+    payerCardLast4: boolean;
   }>({
     clientName: false,
     clientPhone: false,
     clientEmail: false,
     trackingCode: false,
+    payerCardLast4: false,
   });
+
+  // مشخصات زنده کارت حساب واسط از سرور (با مقدار پیش‌فرض امن)
+  const [platformCardNumber, setPlatformCardNumber] = useState<string>(PLATFORM_CARD_NUMBER);
+  const [platformCardHolder, setPlatformCardHolder] = useState<string>(PLATFORM_CARD_HOLDER);
 
   // مودال الزام به لاگین
   const [showAuthModal, setShowAuthModal] = useState<boolean>(false);
@@ -136,6 +142,7 @@ export default function DynamicBookingPage() {
   const [pendingPaymentExpiresAt, setPendingPaymentExpiresAt] = useState<string | null>(null);
   const [paymentCountdownSeconds, setPaymentCountdownSeconds] = useState<number | null>(null);
   const [transferTrackingCode, setTransferTrackingCode] = useState<string>("");
+  const [payerCardLast4, setPayerCardLast4] = useState<string>("");
   const [isCardCopied, setIsCardCopied] = useState<boolean>(false);
   const [isProcessingPayment, setIsProcessingPayment] = useState<boolean>(false);
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false);
@@ -147,6 +154,8 @@ export default function DynamicBookingPage() {
   const isEmailValid = EMAIL_REGEX.test(clientEmail.trim());
   const cleanedTrackingValue = toEnglishDigits(transferTrackingCode).replace(/\s+/g, "").trim();
   const isTrackingValid = cleanedTrackingValue.length >= 4;
+  const cleanedPayerCardLast4 = toEnglishDigits(payerCardLast4).replace(/\D/g, "").slice(0, 4);
+  const isPayerCardValid = cleanedPayerCardLast4.length === 4;
 
   const clearErrorOnChange = () => {
     if (formError) setFormError("");
@@ -341,6 +350,7 @@ export default function DynamicBookingPage() {
       setConfirmedTrackingCode("");
       setPendingPaymentBookingId(null);
       setTransferTrackingCode("");
+      setPayerCardLast4("");
       setNotes("");
       setFormError("");
       setTouched({
@@ -348,6 +358,7 @@ export default function DynamicBookingPage() {
         clientPhone: false,
         clientEmail: false,
         trackingCode: false,
+        payerCardLast4: false,
       });
     }
 
@@ -471,6 +482,17 @@ export default function DynamicBookingPage() {
     };
 
     loadPortalData();
+    apiRequest<{ escrow_card_number?: string; escrow_card_holder?: string }>(
+      "/platform/payment-info",
+      { method: "GET" }
+    )
+      .then((cfg) => {
+        if (cfg?.escrow_card_number) setPlatformCardNumber(cfg.escrow_card_number);
+        if (cfg?.escrow_card_holder) setPlatformCardHolder(cfg.escrow_card_holder);
+      })
+      .catch(() => {
+        // استفاده از مقدار پیش‌فرض محیطی در صورت عدم دسترسی موقت
+      });
   }, [slug]);
 
   // دریافت اسلات‌های آزاد هنگام ورود به مرحله ۲ یا تغییر خدمت
@@ -520,7 +542,7 @@ export default function DynamicBookingPage() {
 
   const handleCopyCardNumber = async () => {
     try {
-      await navigator.clipboard.writeText(PLATFORM_CARD_NUMBER.replace(/-/g, ""));
+      await navigator.clipboard.writeText(platformCardNumber.replace(/-/g, ""));
       setIsCardCopied(true);
       setTimeout(() => setIsCardCopied(false), 2000);
     } catch {
@@ -584,7 +606,8 @@ export default function DynamicBookingPage() {
       if (created.payment_status === "PENDING") {
         // اسلات تا زمان ثبت کد پیگیری کارت‌به‌کارت در فرم پس‌زمینه باقی می‌ماند
         setTransferTrackingCode("");
-        setTouched((prev) => ({ ...prev, trackingCode: false }));
+        setPayerCardLast4("");
+        setTouched((prev) => ({ ...prev, trackingCode: false, payerCardLast4: false }));
         setPendingPaymentBookingId(created.id);
         setPendingPaymentExpiresAt(created.expires_at || null);
       } else {
@@ -614,7 +637,11 @@ export default function DynamicBookingPage() {
     e.preventDefault();
     if (!pendingPaymentBookingId) return;
 
-    setTouched((prev) => ({ ...prev, trackingCode: true }));
+    setTouched((prev) => ({ ...prev, trackingCode: true, payerCardLast4: true }));
+    if (!isPayerCardValid) {
+      setFormError("لطفاً ۴ رقم آخر کارت بانکی مبدا (کارتی که واریز از آن انجام شده) را وارد کنید.");
+      return;
+    }
     if (!isTrackingValid) {
       setFormError("لطفاً کد پیگیری یا شماره ارجاع بانکی (حداقل ۴ رقم) را وارد کنید.");
       return;
@@ -629,6 +656,7 @@ export default function DynamicBookingPage() {
           method: "POST",
           body: JSON.stringify({
             tracking_code: cleanedTrackingValue,
+            payer_card_last4: cleanedPayerCardLast4,
             payment_method: "CARD_TO_CARD",
           }),
         },
@@ -668,7 +696,8 @@ export default function DynamicBookingPage() {
       setPendingPaymentExpiresAt(null);
       setConfirmedSlotSnapshot(null);
       setTransferTrackingCode("");
-      setTouched((prev) => ({ ...prev, trackingCode: false }));
+      setPayerCardLast4("");
+      setTouched((prev) => ({ ...prev, trackingCode: false, payerCardLast4: false }));
       setFormError("پرداخت کارت‌به‌کارت لغو شد و نوبت ثبت نگردید.");
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 401) {
@@ -693,6 +722,7 @@ export default function DynamicBookingPage() {
     setConfirmedTrackingCode("");
     setPendingPaymentBookingId(null);
     setTransferTrackingCode("");
+    setPayerCardLast4("");
     setStep(1);
     setSelectedSlotId(null);
     setNotes("");
@@ -702,6 +732,7 @@ export default function DynamicBookingPage() {
       clientPhone: false,
       clientEmail: false,
       trackingCode: false,
+      payerCardLast4: false,
     });
   };
 
@@ -721,6 +752,7 @@ export default function DynamicBookingPage() {
   const showPhoneError = touched.clientPhone && !isPhoneValid;
   const showEmailError = touched.clientEmail && !isEmailValid;
   const showTrackingError = touched.trackingCode && !isTrackingValid;
+  const showPayerCardError = touched.payerCardLast4 && !isPayerCardValid;
 
   if (!isMounted) {
     return <div className="min-h-screen bg-transparent" />;
@@ -2088,7 +2120,7 @@ export default function DynamicBookingPage() {
             >
               <div className="flex items-center justify-between text-[11px] opacity-80">
                 <span>شماره کارت جهت واریز:</span>
-                <span>{PLATFORM_CARD_HOLDER}</span>
+                <span>{platformCardHolder}</span>
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span
@@ -2099,7 +2131,7 @@ export default function DynamicBookingPage() {
                       : "font-mono text-base sm:text-lg font-extrabold tracking-wider text-[#04222B]"
                   }
                 >
-                  {PLATFORM_CARD_NUMBER}
+                  {platformCardNumber}
                 </span>
                 <button
                   type="button"
@@ -2150,32 +2182,63 @@ export default function DynamicBookingPage() {
               </div>
             </div>
 
-            {/* ورودی کد پیگیری تراکنش */}
-            <div>
-              <label className="block text-xs font-semibold mb-1.5">
-                کد پیگیری / شماره ارجاع بانکی *
-              </label>
-              <input
-                type="text"
-                dir="ltr"
-                value={transferTrackingCode}
-                onBlur={() => setTouched((prev) => ({ ...prev, trackingCode: true }))}
-                onChange={(e) => {
-                  setTransferTrackingCode(e.target.value.replace(/[^0-9۰-۹٠-٩a-zA-Z\-]/g, ""));
-                  clearErrorOnChange();
-                }}
-                placeholder="مثلاً: 48291045"
-                className={getFieldInputClass(showTrackingError, "text-left font-mono")}
-              />
-              {showTrackingError ? (
-                <p className={isDark ? "mt-1 text-[11px] text-rose-400" : "mt-1 text-[11px] text-rose-600"}>
-                  کد پیگیری بانکی باید حداقل ۴ رقم یا کاراکتر باشد.
-                </p>
-              ) : transferTrackingCode.length > 0 && isTrackingValid ? (
-                <p className={isDark ? "mt-1 text-[11px] text-emerald-400" : "mt-1 text-[11px] text-emerald-700"}>
-                  ✓ کد پیگیری قابل ثبت است
-                </p>
-              ) : null}
+            {/* ورودی ۴ رقم آخر کارت مبدا و کد پیگیری تراکنش */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1.5">
+                  ۴ رقم آخر کارت مبدا *
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={4}
+                  dir="ltr"
+                  value={payerCardLast4}
+                  onBlur={() => setTouched((prev) => ({ ...prev, payerCardLast4: true }))}
+                  onChange={(e) => {
+                    setPayerCardLast4(toEnglishDigits(e.target.value).replace(/\D/g, "").slice(0, 4));
+                    clearErrorOnChange();
+                  }}
+                  placeholder="مثلاً: 7411"
+                  className={getFieldInputClass(showPayerCardError, "text-center font-mono tracking-[0.25em]")}
+                />
+                {showPayerCardError ? (
+                  <p className={isDark ? "mt-1 text-[11px] text-rose-400" : "mt-1 text-[11px] text-rose-600"}>
+                    دقیقاً ۴ رقم آخر کارت خود را وارد کنید.
+                  </p>
+                ) : payerCardLast4.length > 0 && isPayerCardValid ? (
+                  <p className={isDark ? "mt-1 text-[11px] text-emerald-400" : "mt-1 text-[11px] text-emerald-700"}>
+                    ✓ کارت مبدا معتبر است
+                  </p>
+                ) : null}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1.5">
+                  کد پیگیری بانکی *
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={transferTrackingCode}
+                  onBlur={() => setTouched((prev) => ({ ...prev, trackingCode: true }))}
+                  onChange={(e) => {
+                    setTransferTrackingCode(e.target.value.replace(/[^0-9۰-۹٠-٩a-zA-Z\-]/g, ""));
+                    clearErrorOnChange();
+                  }}
+                  placeholder="مثلاً: 48291045"
+                  className={getFieldInputClass(showTrackingError, "text-left font-mono")}
+                />
+                {showTrackingError ? (
+                  <p className={isDark ? "mt-1 text-[11px] text-rose-400" : "mt-1 text-[11px] text-rose-600"}>
+                    حداقل ۴ رقم یا کاراکتر باشد.
+                  </p>
+                ) : transferTrackingCode.length > 0 && isTrackingValid ? (
+                  <p className={isDark ? "mt-1 text-[11px] text-emerald-400" : "mt-1 text-[11px] text-emerald-700"}>
+                    ✓ کد پیگیری قابل ثبت است
+                  </p>
+                ) : null}
+              </div>
             </div>
 
             {/* یادآوری قوانین جریمه پلکانی */}

@@ -12,11 +12,21 @@ interface AdminOverview {
   total_bookings: number;
   held_amount: number;
   held_count: number;
+  held_fee_estimate?: number;
   released_amount: number;
+  released_fee_earned?: number;
   refund_pending_amount: number;
   refund_pending_count: number;
   refunded_amount: number;
+  total_penalty_income?: number;
   platform_fee_estimate: number;
+}
+
+interface PlatformPaymentSettings {
+  escrow_card_number: string;
+  escrow_card_holder: string;
+  commission_percent: number;
+  updated_at?: string | null;
 }
 
 interface AdminBookingRow {
@@ -26,9 +36,13 @@ interface AdminBookingRow {
   payment_status: string;
   price_snapshot: number;
   amount_paid: number;
+  commission_amount?: number;
+  host_net_payout?: number;
   penalty_amount: number;
   refund_amount: number;
   tracking_code?: string | null;
+  payer_card_last4?: string | null;
+  paid_at?: string | null;
   payment_method?: string | null;
   client_name: string;
   client_email: string;
@@ -70,7 +84,12 @@ interface AuditLogRow {
   created_at: string;
 }
 
-type AdminTab = "finance" | "users" | "audit";
+type AdminTab = "finance" | "users" | "audit" | "settings";
+
+const toEnglishDigits = (val: string) =>
+  val
+    .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
 
 const formatToman = (val: number) => `${(val || 0).toLocaleString("fa-IR")} تومان`;
 
@@ -120,6 +139,10 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   "auth.password_reset_completed": "بازیابی رمز عبور",
   "auth.email_verified": "تایید نشانی ایمیل",
   "auth.otp_login_success": "ورود با کد ایمیل",
+  "auth.otp_requested.email_verify": "ارسال کد تایید ایمیل",
+  "auth.otp_requested.register_verify": "ارسال کد تایید ثبت‌نام",
+  "auth.otp_requested.login_otp": "ارسال کد ورود با ایمیل",
+  "auth.otp_requested.password_reset": "ارسال کد بازیابی رمز عبور",
   "auth.refresh_reuse_detected": "هشدار امنیتی نشست",
   "booking.cancelled": "لغو نوبت",
   "booking.cancel_approved": "تایید لغو نوبت",
@@ -128,12 +151,69 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   "admin.escrow_released": "آزادسازی و تسویه وجه",
   "admin.refund_completed": "تکمیل بازگشت وجه",
   "admin.user_updated": "ویرایش وضعیت کاربر",
+  "admin.payment_settings_updated": "ویرایش کارت حساب واسط",
 };
 
 const ENTITY_TYPE_LABELS: Record<string, string> = {
   user: "کاربر",
   booking: "نوبت",
   service: "خدمت",
+  platform_settings: "تنظیمات مالی",
+};
+
+const AUDIT_DETAIL_KEYS: Record<string, string> = {
+  slug: "شناسه صفحه",
+  role: "نقش",
+  verified: "تاییدشده",
+  amount_paid: "مبلغ پرداختی",
+  net_payout: "سهم متخصص",
+  refund_amount: "مبلغ بازگشت",
+  penalty_amount: "جریمه",
+  ref: "کد مرجع",
+  requested_by: "درخواست‌کننده",
+  reason: "علت",
+  escrow_card_last4: "۴ رقم آخر کارت واسط",
+  escrow_card_holder: "صاحب حساب واسط",
+  old_slot_id: "بازه قبلی",
+  new_slot_id: "بازه جدید",
+  is_active: "وضعیت فعال",
+  is_email_verified: "تایید ایمیل",
+};
+
+const formatAuditDetails = (raw?: string | null): string => {
+  if (!raw || !raw.trim()) return "—";
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const parts = Object.entries(parsed)
+        .filter(([, val]) => val !== null && val !== undefined && val !== "")
+        .map(([k, val]) => {
+          const label = AUDIT_DETAIL_KEYS[k] || k;
+          let displayVal = String(val);
+          if (val === true) displayVal = "بله";
+          else if (val === false) displayVal = "خیر";
+          else if (k === "role") displayVal = val === "admin" ? "مدیر" : "کاربر";
+          else if (k === "requested_by") displayVal = val === "client" ? "مراجع" : "متخصص";
+          else if (typeof val === "number" && (k.includes("amount") || k.includes("payout"))) {
+            displayVal = formatToman(val);
+          }
+          return `${label}: ${displayVal}`;
+        });
+      return parts.length > 0 ? parts.join(" · ") : "—";
+    }
+  } catch {
+    // fallback below
+  }
+  return raw;
+};
+
+const escapeCsvCell = (val: unknown): string => {
+  let str = val === null || val === undefined ? "" : String(val);
+  // جلوگیری از تزریق فرمول اکسل (CSV Formula Injection)
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replace(/"/g, '""')}"`;
 };
 
 export default function AdminPanelPage() {
@@ -163,6 +243,11 @@ export default function AdminPanelPage() {
   } | null>(null);
   const [settleRef, setSettleRef] = useState("");
   const [settling, setSettling] = useState(false);
+
+  const [escrowCardInput, setEscrowCardInput] = useState("");
+  const [escrowHolderInput, setEscrowHolderInput] = useState("");
+  const [escrowUpdatedAt, setEscrowUpdatedAt] = useState<string | null>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
 
   const showToast = useCallback((type: "ok" | "err", text: string) => {
     setToast({ type, text });
@@ -222,16 +307,24 @@ export default function AdminPanelPage() {
       }
       setForbidden(false);
 
-      const [ov, bList, uList, logs] = await Promise.all([
+      const [ov, bList, uList, logs, payCfg] = await Promise.all([
         apiRequest<AdminOverview>("/admin/overview", { method: "GET" }, true),
         apiRequest<AdminBookingRow[]>("/admin/bookings", { method: "GET" }, true),
         apiRequest<AdminUserRow[]>("/admin/users", { method: "GET" }, true),
         apiRequest<AuditLogRow[]>("/admin/audit-logs", { method: "GET" }, true),
+        apiRequest<PlatformPaymentSettings>("/admin/settings/payment", { method: "GET" }, true).catch(
+          () => null
+        ),
       ]);
       setOverview(ov);
       setBookings(bList);
       setUsers(uList);
       setAuditLogs(logs);
+      if (payCfg) {
+        setEscrowCardInput(payCfg.escrow_card_number || "");
+        setEscrowHolderInput(payCfg.escrow_card_holder || "");
+        setEscrowUpdatedAt(payCfg.updated_at || null);
+      }
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 401) {
         router.replace("/login?mode=login&redirect=/admin");
@@ -293,6 +386,125 @@ export default function AdminPanelPage() {
     } finally {
       setSettling(false);
     }
+  };
+
+  const handleSaveEscrowSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const digits = toEnglishDigits(escrowCardInput).replace(/\D/g, "");
+    if (digits.length !== 16) {
+      showToast("err", "شماره کارت حساب واسط باید دقیقاً ۱۶ رقم باشد.");
+      return;
+    }
+    if (escrowHolderInput.trim().length < 2) {
+      showToast("err", "نام صاحب حساب واسط باید حداقل ۲ کاراکتر باشد.");
+      return;
+    }
+    setSavingSettings(true);
+    try {
+      const updated = await apiRequest<PlatformPaymentSettings & { message?: string }>(
+        "/admin/settings/payment",
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            escrow_card_number: digits,
+            escrow_card_holder: escrowHolderInput.trim(),
+          }),
+        },
+        true
+      );
+      setEscrowCardInput(updated.escrow_card_number);
+      setEscrowHolderInput(updated.escrow_card_holder);
+      setEscrowUpdatedAt(updated.updated_at || null);
+      showToast("ok", updated.message || "مشخصات حساب واسط ذخیره شد.");
+    } catch (err: unknown) {
+      showToast("err", err instanceof Error ? err.message : "خطا در ذخیره تنظیمات حساب واسط.");
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleExportCsv = () => {
+    if (bookings.length === 0) {
+      showToast("err", "تراکنشی برای خروجی اکسل وجود ندارد.");
+      return;
+    }
+    const headers = [
+      "کد نوبت",
+      "تاریخ ثبت",
+      "زمان پرداخت",
+      "زمان جلسه",
+      "عنوان خدمت",
+      "مبدا (نام مراجع)",
+      "موبایل مراجع",
+      "ایمیل مراجع",
+      "۴ رقم آخر کارت مبدا",
+      "کد پیگیری واریز",
+      "مقصد (نام متخصص)",
+      "شماره کارت تسویه متخصص",
+      "نام صاحب حساب متخصص",
+      "کل مبلغ واریزی (تومان)",
+      "سهم خالص متخصص ۹۵٪ (تومان)",
+      "کارمزد پلتفرم ۵٪ (تومان)",
+      "جریمه لغو (تومان)",
+      "مبلغ بازگشت وجه (تومان)",
+      "کارت بازگشت وجه مراجع",
+      "وضعیت مالی",
+      "وضعیت نوبت",
+      "کد مرجع تسویه/بازگشت",
+      "زمان تسویه",
+    ];
+    const rows = bookings.map((b) => {
+      const gross = b.amount_paid || b.price_snapshot || 0;
+      const fee =
+        b.commission_amount ??
+        (["PAID", "PAID_HELD", "RELEASED"].includes((b.payment_status || "").toUpperCase())
+          ? Math.round(gross * 0.05)
+          : 0);
+      const net =
+        b.host_net_payout ??
+        (["PAID", "PAID_HELD", "RELEASED"].includes((b.payment_status || "").toUpperCase())
+          ? Math.max(0, gross - fee)
+          : 0);
+      return [
+        b.code,
+        formatJalali(b.created_at),
+        formatJalali(b.paid_at),
+        formatJalali(b.start_time),
+        b.service_title,
+        b.client_name,
+        b.client_phone,
+        b.client_email,
+        b.payer_card_last4 ? `****-${b.payer_card_last4}` : "",
+        b.tracking_code || "",
+        b.host_name,
+        b.host_bank_card_number || "",
+        b.host_bank_card_holder || "",
+        gross,
+        net,
+        fee,
+        b.penalty_amount || 0,
+        b.refund_amount || 0,
+        b.client_refund_card || "",
+        PAYMENT_STATUS_LABELS[b.payment_status] || b.payment_status,
+        BOOKING_STATUS_LABELS[b.status] || b.status,
+        b.settlement_reference || "",
+        formatJalali(b.settled_at),
+      ]
+        .map(escapeCsvCell)
+        .join(",");
+    });
+    const csvContent = "\uFEFF" + [headers.map(escapeCsvCell).join(","), ...rows].join("\r\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const stamp = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.download = `timeeno-transactions-${stamp}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast("ok", `فایل اکسل (${bookings.length.toLocaleString("fa-IR")} تراکنش) دانلود شد.`);
   };
 
   const handleToggleUser = async (
@@ -486,7 +698,8 @@ export default function AdminPanelPage() {
                 {formatToman(overview.held_amount)}
               </div>
               <div className="text-[11px] opacity-70 mt-1">
-                {overview.held_count.toLocaleString("fa-IR")} نوبت در صف آزادسازی
+                {overview.held_count.toLocaleString("fa-IR")} نوبت در صف آزادسازی · کارمزد ۵٪:{" "}
+                {formatToman(overview.held_fee_estimate ?? Math.round(overview.held_amount * 0.05))}
               </div>
             </div>
             <div className={cardClass}>
@@ -504,7 +717,11 @@ export default function AdminPanelPage() {
                 {formatToman(overview.released_amount)}
               </div>
               <div className="text-[11px] opacity-70 mt-1">
-                برآورد کارمزد ۵٪: {formatToman(overview.platform_fee_estimate)}
+                کارمزد قطعی ۵٪:{" "}
+                {formatToman(overview.released_fee_earned ?? Math.round(overview.released_amount * 0.05))}
+                {(overview.total_penalty_income || 0) > 0
+                  ? ` · جرایم: ${formatToman(overview.total_penalty_income || 0)}`
+                  : ""}
               </div>
             </div>
             <div className={cardClass}>
@@ -527,6 +744,7 @@ export default function AdminPanelPage() {
               ["finance", "💳 صف تسویه و حساب واسط"],
               ["users", "👥 مدیریت کاربران و دسترسی‌ها"],
               ["audit", "🛡️ گزارش رویدادها و امنیت"],
+              ["settings", "⚙️ تنظیمات کارت واسط"],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -575,17 +793,30 @@ export default function AdminPanelPage() {
                   </button>
                 ))}
               </div>
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="جستجو بر اساس نام، ایمیل یا کد پیگیری..."
-                className={
-                  isDark
-                    ? "px-3.5 py-2 rounded-xl bg-white/5 border border-white/15 text-xs w-full sm:w-64 focus:outline-none focus:border-[#4FB8B4]"
-                    : "px-3.5 py-2 rounded-xl bg-white border border-[#98D8D0] text-xs w-full sm:w-64 text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
-                }
-              />
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="جستجو (نام، موبایل، ۴ رقم کارت، فیش)..."
+                  className={
+                    isDark
+                      ? "px-3.5 py-2 rounded-xl bg-white/5 border border-white/15 text-xs flex-1 sm:w-64 focus:outline-none focus:border-[#4FB8B4]"
+                      : "px-3.5 py-2 rounded-xl bg-white border border-[#98D8D0] text-xs flex-1 sm:w-64 text-[#04222B] focus:outline-none focus:border-[#1D8B94]"
+                  }
+                />
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  className={
+                    isDark
+                      ? "px-3.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 text-emerald-300 text-xs font-bold cursor-pointer whitespace-nowrap transition"
+                      : "px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 text-xs font-bold cursor-pointer whitespace-nowrap transition"
+                  }
+                >
+                  📥 خروجی اکسل (CSV)
+                </button>
+              </div>
             </div>
 
             {bookingsLoading ? (
@@ -596,213 +827,277 @@ export default function AdminPanelPage() {
               <>
                 {/* نمای کارتی برای موبایل */}
                 <div className="md:hidden space-y-3">
-                  {bookings.map((b) => (
-                    <div
-                      key={b.id}
-                      className={
-                        isDark
-                          ? "p-4 rounded-2xl bg-white/5 border border-white/10 space-y-2.5 text-xs"
-                          : "p-4 rounded-2xl bg-[#F2F8F6] border border-[#98D8D0]/50 space-y-2.5 text-xs"
-                      }
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-bold">{b.code}</span>
-                        <span
-                          className={
-                            isDark
-                              ? "px-2 py-0.5 rounded-lg text-[10px] font-bold bg-white/10"
-                              : "px-2 py-0.5 rounded-lg text-[10px] font-bold bg-[#E2F4F0] text-[#0A3D4A]"
-                          }
-                        >
-                          {PAYMENT_STATUS_LABELS[b.payment_status] || b.payment_status}
-                        </span>
-                      </div>
-                      <div className="space-y-1">
-                        <div>
-                          <span className="opacity-70">متخصص: </span>
-                          <strong>{b.host_name}</strong> ({b.service_title})
-                        </div>
-                        {b.host_bank_card_number && (
-                          <button
-                            type="button"
-                            onClick={() => copyText(b.host_bank_card_number!, "کارت متخصص")}
-                            className={`text-[11px] font-mono hover:underline cursor-pointer ${
-                              isDark ? "text-[#4FB8B4]" : "text-[#1D8B94]"
-                            }`}
-                            dir="ltr"
+                  {bookings.map((b) => {
+                    const gross = b.amount_paid || b.price_snapshot || 0;
+                    const isPaidEscrow =
+                      ["PAID", "PAID_HELD", "RELEASED"].includes((b.payment_status || "").toUpperCase()) &&
+                      gross > 0;
+                    const fee = b.commission_amount ?? (isPaidEscrow ? Math.round(gross * 0.05) : 0);
+                    const netPayout = b.host_net_payout ?? (isPaidEscrow ? Math.max(0, gross - fee) : 0);
+                    return (
+                      <div
+                        key={b.id}
+                        className={
+                          isDark
+                            ? "p-4 rounded-2xl bg-white/5 border border-white/10 space-y-2.5 text-xs"
+                            : "p-4 rounded-2xl bg-[#F2F8F6] border border-[#98D8D0]/50 space-y-2.5 text-xs"
+                        }
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono font-bold">{b.code}</span>
+                          <span
+                            className={
+                              isDark
+                                ? "px-2 py-0.5 rounded-lg text-[10px] font-bold bg-white/10"
+                                : "px-2 py-0.5 rounded-lg text-[10px] font-bold bg-[#E2F4F0] text-[#0A3D4A]"
+                            }
                           >
-                            کارت متخصص: {b.host_bank_card_number}
-                          </button>
-                        )}
-                        <div>
-                          <span className="opacity-70">مراجع: </span>
-                          <strong>{b.client_name}</strong> ({b.client_phone})
-                        </div>
-                        {b.client_refund_card && (
-                          <button
-                            type="button"
-                            onClick={() => copyText(b.client_refund_card!, "کارت بازگشت مراجع")}
-                            className={`text-[11px] font-mono hover:underline cursor-pointer ${
-                              isDark ? "text-rose-300" : "text-rose-700"
-                            }`}
-                            dir="ltr"
-                          >
-                            کارت بازگشت: {b.client_refund_card}
-                          </button>
-                        )}
-                        <div className="font-bold pt-1">
-                          مبلغ: {formatToman(b.amount_paid || b.price_snapshot)}
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        {b.payment_status === "PAID_HELD" && b.status !== "CANCELLED" && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSettleTarget({ booking: b, action: "release" });
-                              setSettleRef("");
-                            }}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
-                          >
-                            آزادسازی وجه
-                          </button>
-                        )}
-                        {b.payment_status === "REFUND_PENDING" && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSettleTarget({ booking: b, action: "refund" });
-                              setSettleRef("");
-                            }}
-                            className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer"
-                          >
-                            ثبت بازگشت وجه
-                          </button>
-                        )}
-                        {(b.payment_status === "RELEASED" || b.payment_status === "REFUNDED") && (
-                          <span className={`text-[11px] font-semibold ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>
-                            ✓ تسویه در {formatJalali(b.settled_at)}
+                            {PAYMENT_STATUS_LABELS[b.payment_status] || b.payment_status}
                           </span>
-                        )}
+                        </div>
+                        <div className="space-y-1.5">
+                          <div>
+                            <span className="opacity-70">مبدا (مراجع): </span>
+                            <strong>{b.client_name}</strong> ({b.client_phone})
+                          </div>
+                          {b.payer_card_last4 && (
+                            <div className="text-[11px] font-mono opacity-85" dir="ltr">
+                              کارت مبدا: ****-{b.payer_card_last4}
+                            </div>
+                          )}
+                          {b.tracking_code && (
+                            <div className="text-[11px] font-mono opacity-80">
+                              فیش واریزی: {b.tracking_code}
+                            </div>
+                          )}
+                          <div className="pt-1 border-t border-current/10">
+                            <span className="opacity-70">مقصد (متخصص): </span>
+                            <strong>{b.host_name}</strong> ({b.service_title})
+                          </div>
+                          {b.host_bank_card_number ? (
+                            <button
+                              type="button"
+                              onClick={() => copyText(b.host_bank_card_number!, "کارت متخصص")}
+                              className={`text-[11px] font-mono hover:underline cursor-pointer ${
+                                isDark ? "text-[#4FB8B4]" : "text-[#1D8B94]"
+                              }`}
+                              dir="ltr"
+                            >
+                              کارت تسویه: {b.host_bank_card_number} ({b.host_bank_card_holder || "کپی"})
+                            </button>
+                          ) : gross > 0 ? (
+                            <div className={`text-[11px] ${isDark ? "text-amber-300" : "text-amber-700"}`}>
+                              ⚠️ کارت بانکی متخصص هنوز ثبت نشده است
+                            </div>
+                          ) : null}
+                          {b.client_refund_card && (
+                            <button
+                              type="button"
+                              onClick={() => copyText(b.client_refund_card!, "کارت بازگشت مراجع")}
+                              className={`block text-[11px] font-mono hover:underline cursor-pointer ${
+                                isDark ? "text-rose-300" : "text-rose-700"
+                              }`}
+                              dir="ltr"
+                            >
+                              کارت بازگشت مراجع: {b.client_refund_card}
+                            </button>
+                          )}
+                          <div className="pt-1 border-t border-current/10 space-y-0.5">
+                            <div className="font-bold">کل واریز: {formatToman(gross)}</div>
+                            {isPaidEscrow && (
+                              <div className={`text-[11px] font-semibold ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>
+                                سهم متخصص (۹۵٪): {formatToman(netPayout)} · کارمزد ۵٪: {formatToman(fee)}
+                              </div>
+                            )}
+                            {b.refund_amount > 0 && (
+                              <div className={`text-[11px] font-semibold ${isDark ? "text-rose-300" : "text-rose-700"}`}>
+                                مبلغ بازگشت: {formatToman(b.refund_amount)} (جریمه: {formatToman(b.penalty_amount)})
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {b.payment_status === "PAID_HELD" && b.status !== "CANCELLED" && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSettleTarget({ booking: b, action: "release" });
+                                setSettleRef("");
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              آزادسازی وجه
+                            </button>
+                          )}
+                          {b.payment_status === "REFUND_PENDING" && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSettleTarget({ booking: b, action: "refund" });
+                                setSettleRef("");
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              ثبت بازگشت وجه
+                            </button>
+                          )}
+                          {(b.payment_status === "RELEASED" || b.payment_status === "REFUNDED") && (
+                            <span className={`text-[11px] font-semibold ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>
+                              ✓ تسویه در {formatJalali(b.settled_at)}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {/* نمای جدولی برای دسکتاپ */}
                 <div className="hidden md:block overflow-x-auto">
-                  <table className="w-full min-w-[780px] text-xs text-right border-collapse">
+                  <table className="w-full min-w-[840px] text-xs text-right border-collapse">
                     <thead>
                       <tr className={isDark ? "border-b border-white/10 text-[#98D8D0]" : "border-b border-[#98D8D0]/50 text-[#0A3D4A]"}>
                         <th className="py-2.5 px-2">کد نوبت</th>
-                        <th className="py-2.5 px-2">متخصص / کارت تسویه</th>
-                        <th className="py-2.5 px-2">مراجع / کارت بازگشت</th>
-                        <th className="py-2.5 px-2">مبلغ / پیگیری</th>
+                        <th className="py-2.5 px-2">مبدا (پرداخت‌کننده)</th>
+                        <th className="py-2.5 px-2">مقصد (متخصص / کارت)</th>
+                        <th className="py-2.5 px-2">تفکیک مالی (۹۵٪ / ۵٪)</th>
                         <th className="py-2.5 px-2">وضعیت</th>
                         <th className="py-2.5 px-2">عملیات</th>
                       </tr>
                     </thead>
                     <tbody className={dividerClass}>
-                      {bookings.map((b) => (
-                        <tr key={b.id} className={rowHoverClass}>
-                          <td className="py-3 px-2 font-mono font-bold">{b.code}</td>
-                          <td className="py-3 px-2">
-                            <div className="font-semibold">{b.host_name}</div>
-                            <div className="text-[11px] opacity-70">{b.service_title}</div>
-                            {b.host_bank_card_number && (
-                              <button
-                                type="button"
-                                onClick={() => copyText(b.host_bank_card_number!, "کارت متخصص")}
-                                className={`mt-1 text-[10px] font-mono hover:underline cursor-pointer ${
-                                  isDark ? "text-[#4FB8B4]" : "text-[#1D8B94]"
-                                }`}
-                                dir="ltr"
-                              >
-                                {b.host_bank_card_number} ({b.host_bank_card_holder || "کپی"})
-                              </button>
-                            )}
-                          </td>
-                          <td className="py-3 px-2">
-                            <div className="font-semibold">{b.client_name}</div>
-                            <div className="text-[11px] opacity-70" dir="ltr">
-                              {b.client_phone}
-                            </div>
-                            {b.client_refund_card && (
-                              <button
-                                type="button"
-                                onClick={() => copyText(b.client_refund_card!, "کارت بازگشت مراجع")}
-                                className={`mt-1 text-[10px] font-mono hover:underline cursor-pointer ${
-                                  isDark ? "text-rose-300" : "text-rose-700"
-                                }`}
-                                dir="ltr"
-                              >
-                                بازگشت: {b.client_refund_card}
-                              </button>
-                            )}
-                          </td>
-                          <td className="py-3 px-2">
-                            <div className="font-bold">{formatToman(b.amount_paid || b.price_snapshot)}</div>
-                            {b.tracking_code && (
-                              <div className="text-[10px] opacity-75 font-mono">فیش: {b.tracking_code}</div>
-                            )}
-                            {b.refund_amount > 0 && (
-                              <div className={`text-[10px] ${isDark ? "text-rose-300" : "text-rose-700"}`}>
-                                بازگشت: {formatToman(b.refund_amount)} (جریمه: {formatToman(b.penalty_amount)})
+                      {bookings.map((b) => {
+                        const gross = b.amount_paid || b.price_snapshot || 0;
+                        const isPaidEscrow =
+                          ["PAID", "PAID_HELD", "RELEASED"].includes((b.payment_status || "").toUpperCase()) &&
+                          gross > 0;
+                        const fee = b.commission_amount ?? (isPaidEscrow ? Math.round(gross * 0.05) : 0);
+                        const netPayout = b.host_net_payout ?? (isPaidEscrow ? Math.max(0, gross - fee) : 0);
+                        return (
+                          <tr key={b.id} className={rowHoverClass}>
+                            <td className="py-3 px-2">
+                              <div className="font-mono font-bold">{b.code}</div>
+                              <div className="text-[10px] opacity-65 mt-0.5">
+                                {formatJalali(b.paid_at || b.created_at)}
                               </div>
-                            )}
-                            {b.settlement_reference && (
-                              <div className={`text-[10px] font-mono ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>
-                                مرجع تسویه: {b.settlement_reference}
+                            </td>
+                            <td className="py-3 px-2">
+                              <div className="font-semibold">{b.client_name}</div>
+                              <div className="text-[11px] opacity-70" dir="ltr">
+                                {b.client_phone}
                               </div>
-                            )}
-                          </td>
-                          <td className="py-3 px-2">
-                            <span
-                              className={
-                                isDark
-                                  ? "inline-block px-2 py-0.5 rounded-lg text-[10px] font-bold bg-white/10"
-                                  : "inline-block px-2 py-0.5 rounded-lg text-[10px] font-bold bg-[#E2F4F0] text-[#0A3D4A]"
-                              }
-                            >
-                              {PAYMENT_STATUS_LABELS[b.payment_status] || b.payment_status}
-                            </span>
-                            <div className="text-[10px] opacity-70 mt-0.5">
-                              {BOOKING_STATUS_LABELS[b.status] || b.status}
-                            </div>
-                          </td>
-                          <td className="py-3 px-2">
-                            {b.payment_status === "PAID_HELD" && b.status !== "CANCELLED" && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSettleTarget({ booking: b, action: "release" });
-                                  setSettleRef("");
-                                }}
-                                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+                              {b.payer_card_last4 && (
+                                <div className={`text-[10px] font-mono mt-0.5 ${isDark ? "text-[#98D8D0]" : "text-[#0A3D4A]"}`} dir="ltr">
+                                  کارت مبدا: ****-{b.payer_card_last4}
+                                </div>
+                              )}
+                              {b.tracking_code && (
+                                <div className="text-[10px] opacity-75 font-mono">فیش: {b.tracking_code}</div>
+                              )}
+                              {b.client_refund_card && (
+                                <button
+                                  type="button"
+                                  onClick={() => copyText(b.client_refund_card!, "کارت بازگشت مراجع")}
+                                  className={`mt-1 text-[10px] font-mono hover:underline cursor-pointer ${
+                                    isDark ? "text-rose-300" : "text-rose-700"
+                                  }`}
+                                  dir="ltr"
+                                >
+                                  کارت بازگشت: {b.client_refund_card}
+                                </button>
+                              )}
+                            </td>
+                            <td className="py-3 px-2">
+                              <div className="font-semibold">{b.host_name}</div>
+                              <div className="text-[11px] opacity-70">{b.service_title}</div>
+                              {b.host_bank_card_number ? (
+                                <button
+                                  type="button"
+                                  onClick={() => copyText(b.host_bank_card_number!, "کارت متخصص")}
+                                  className={`mt-1 text-[10px] font-mono hover:underline cursor-pointer ${
+                                    isDark ? "text-[#4FB8B4]" : "text-[#1D8B94]"
+                                  }`}
+                                  dir="ltr"
+                                >
+                                  {b.host_bank_card_number} ({b.host_bank_card_holder || "کپی"})
+                                </button>
+                              ) : gross > 0 ? (
+                                <div className={`mt-1 text-[10px] ${isDark ? "text-amber-300" : "text-amber-700"}`}>
+                                  ⚠️ کارت متخصص ثبت نشده
+                                </div>
+                              ) : null}
+                            </td>
+                            <td className="py-3 px-2">
+                              <div className="font-bold">{formatToman(gross)}</div>
+                              {isPaidEscrow && (
+                                <>
+                                  <div className={`text-[10px] font-semibold mt-0.5 ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>
+                                    سهم متخصص (۹۵٪): {formatToman(netPayout)}
+                                  </div>
+                                  <div className="text-[10px] opacity-75">
+                                    کارمزد سامانه (۵٪): {formatToman(fee)}
+                                  </div>
+                                </>
+                              )}
+                              {b.refund_amount > 0 && (
+                                <div className={`text-[10px] mt-0.5 ${isDark ? "text-rose-300" : "text-rose-700"}`}>
+                                  بازگشت: {formatToman(b.refund_amount)} (جریمه: {formatToman(b.penalty_amount)})
+                                </div>
+                              )}
+                              {b.settlement_reference && (
+                                <div className={`text-[10px] font-mono mt-0.5 ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>
+                                  مرجع تسویه: {b.settlement_reference}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-2">
+                              <span
+                                className={
+                                  isDark
+                                    ? "inline-block px-2 py-0.5 rounded-lg text-[10px] font-bold bg-white/10"
+                                    : "inline-block px-2 py-0.5 rounded-lg text-[10px] font-bold bg-[#E2F4F0] text-[#0A3D4A]"
+                                }
                               >
-                                آزادسازی وجه
-                              </button>
-                            )}
-                            {b.payment_status === "REFUND_PENDING" && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSettleTarget({ booking: b, action: "refund" });
-                                  setSettleRef("");
-                                }}
-                                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer"
-                              >
-                                ثبت بازگشت وجه
-                              </button>
-                            )}
-                            {(b.payment_status === "RELEASED" || b.payment_status === "REFUNDED") && (
-                              <span className={`text-[11px] font-semibold ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>
-                                ✓ تسویه در {formatJalali(b.settled_at)}
+                                {PAYMENT_STATUS_LABELS[b.payment_status] || b.payment_status}
                               </span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                              <div className="text-[10px] opacity-70 mt-0.5">
+                                {BOOKING_STATUS_LABELS[b.status] || b.status}
+                              </div>
+                            </td>
+                            <td className="py-3 px-2">
+                              {b.payment_status === "PAID_HELD" && b.status !== "CANCELLED" && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSettleTarget({ booking: b, action: "release" });
+                                    setSettleRef("");
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  آزادسازی وجه
+                                </button>
+                              )}
+                              {b.payment_status === "REFUND_PENDING" && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSettleTarget({ booking: b, action: "refund" });
+                                    setSettleRef("");
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer"
+                                >
+                                  ثبت بازگشت وجه
+                                </button>
+                              )}
+                              {(b.payment_status === "RELEASED" || b.payment_status === "REFUNDED") && (
+                                <span className={`text-[11px] font-semibold ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>
+                                  ✓ تسویه در {formatJalali(b.settled_at)}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -993,7 +1288,7 @@ export default function AdminPanelPage() {
               </table>
             </div>
           </section>
-        ) : (
+        ) : tab === "audit" ? (
           <section className={cardClass}>
             {/* نمای موبایل گزارش رویدادها */}
             <div className="md:hidden space-y-2.5">
@@ -1016,6 +1311,11 @@ export default function AdminPanelPage() {
                     بخش: {ENTITY_TYPE_LABELS[log.entity_type] || log.entity_type}
                     {log.entity_id ? ` #${log.entity_id}` : ""}
                   </div>
+                  {log.details && (
+                    <div className="text-[11px] opacity-75 leading-relaxed">
+                      {formatAuditDetails(log.details)}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -1048,14 +1348,72 @@ export default function AdminPanelPage() {
                       <td className="py-2 px-2 font-mono text-[11px] opacity-75" dir="ltr">
                         {log.ip_address || "—"}
                       </td>
-                      <td className="py-2 px-2 font-mono text-[10px] opacity-75 max-w-xs truncate" dir="ltr">
-                        {log.details || "—"}
+                      <td className="py-2 px-2 text-[11px] opacity-80 max-w-sm truncate" title={formatAuditDetails(log.details)}>
+                        {formatAuditDetails(log.details)}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+          </section>
+        ) : (
+          <section className={`${cardClass} max-w-xl space-y-4`}>
+            <div>
+              <h2 className="text-base font-extrabold">تنظیمات کارت حساب واسط پلتفرم</h2>
+              <p className="text-xs opacity-75 mt-1 leading-relaxed">
+                این شماره کارت و نام صاحب حساب به‌صورت زنده در فرم پرداخت تمام مراجعان نمایش داده می‌شود. هر زمان آن را تغییر دهید، بلافاصله بدون نیاز به راه‌اندازی مجدد سرور اعمال خواهد شد.
+              </p>
+            </div>
+            <form onSubmit={handleSaveEscrowSettings} className="space-y-4">
+              <div>
+                <label htmlFor="escrow-card" className="block text-xs font-bold mb-1.5">
+                  شماره کارت ۱۶ رقمی حساب واسط *
+                </label>
+                <input
+                  id="escrow-card"
+                  type="text"
+                  dir="ltr"
+                  value={escrowCardInput}
+                  onChange={(e) => setEscrowCardInput(e.target.value.replace(/[^0-9۰-۹٠-٩\-\s]/g, ""))}
+                  placeholder="6037-6976-4456-7411"
+                  className={
+                    isDark
+                      ? "w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/20 text-sm text-white text-left font-mono"
+                      : "w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#98D8D0] text-sm text-[#04222B] text-left font-mono"
+                  }
+                />
+              </div>
+              <div>
+                <label htmlFor="escrow-holder" className="block text-xs font-bold mb-1.5">
+                  نام صاحب حساب واسط *
+                </label>
+                <input
+                  id="escrow-holder"
+                  type="text"
+                  value={escrowHolderInput}
+                  onChange={(e) => setEscrowHolderInput(e.target.value)}
+                  placeholder="مثلاً: کسرا باقری (حساب واسط تایمینو)"
+                  className={
+                    isDark
+                      ? "w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/20 text-sm text-white"
+                      : "w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#98D8D0] text-sm text-[#04222B]"
+                  }
+                />
+              </div>
+              {escrowUpdatedAt && (
+                <p className="text-[11px] opacity-70">
+                  آخرین به‌روزرسانی: {formatJalali(escrowUpdatedAt)}
+                </p>
+              )}
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="px-5 py-2.5 rounded-xl bg-[#1D8B94] hover:bg-[#4FB8B4] text-white text-xs font-bold cursor-pointer disabled:opacity-60 transition"
+              >
+                {savingSettings ? "در حال ذخیره..." : "ذخیره مشخصات حساب واسط ✓"}
+              </button>
+            </form>
           </section>
         )}
       </main>
@@ -1078,15 +1436,82 @@ export default function AdminPanelPage() {
                 ? `آزادسازی وجه نوبت ${settleTarget.booking.code}`
                 : `ثبت بازگشت وجه نوبت ${settleTarget.booking.code}`}
             </h2>
-            <p className="text-xs opacity-80 leading-relaxed">
-              {settleTarget.action === "release"
-                ? `واریز خالص به متخصص (${settleTarget.booking.host_name}) — کارت: ${
-                    settleTarget.booking.host_bank_card_number || "ثبت نشده"
-                  }`
-                : `مبلغ بازگشت به مراجع (${settleTarget.booking.client_name}): ${formatToman(
-                    settleTarget.booking.refund_amount
-                  )}`}
-            </p>
+            <div
+              className={
+                isDark
+                  ? "p-3.5 rounded-2xl bg-white/5 border border-white/10 text-xs space-y-1.5"
+                  : "p-3.5 rounded-2xl bg-[#F2F8F6] border border-[#98D8D0]/50 text-xs space-y-1.5"
+              }
+            >
+              {settleTarget.action === "release" ? (
+                <>
+                  <div className="flex justify-between">
+                    <span className="opacity-75">مقصد (متخصص):</span>
+                    <strong>{settleTarget.booking.host_name}</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="opacity-75">مبلغ خالص قابل واریز (۹۵٪):</span>
+                    <strong className={isDark ? "text-emerald-400" : "text-emerald-700"}>
+                      {formatToman(
+                        settleTarget.booking.host_net_payout ??
+                          Math.max(
+                            0,
+                            settleTarget.booking.amount_paid -
+                              Math.round(settleTarget.booking.amount_paid * 0.05)
+                          )
+                      )}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between items-center gap-2 pt-1 border-t border-current/10">
+                    <span className="opacity-75">شماره کارت متخصص:</span>
+                    {settleTarget.booking.host_bank_card_number ? (
+                      <button
+                        type="button"
+                        onClick={() => copyText(settleTarget.booking.host_bank_card_number!, "کارت متخصص")}
+                        className={`font-mono font-bold hover:underline cursor-pointer ${
+                          isDark ? "text-[#4FB8B4]" : "text-[#1D8B94]"
+                        }`}
+                        dir="ltr"
+                      >
+                        {settleTarget.booking.host_bank_card_number}
+                      </button>
+                    ) : (
+                      <span className={isDark ? "text-amber-300" : "text-amber-700"}>ثبت نشده</span>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex justify-between">
+                    <span className="opacity-75">دریافت‌کننده (مراجع):</span>
+                    <strong>{settleTarget.booking.client_name}</strong>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="opacity-75">مبلغ قابل بازگشت:</span>
+                    <strong className={isDark ? "text-rose-400" : "text-rose-700"}>
+                      {formatToman(settleTarget.booking.refund_amount)}
+                    </strong>
+                  </div>
+                  <div className="flex justify-between items-center gap-2 pt-1 border-t border-current/10">
+                    <span className="opacity-75">شماره کارت بازگشت:</span>
+                    {settleTarget.booking.client_refund_card ? (
+                      <button
+                        type="button"
+                        onClick={() => copyText(settleTarget.booking.client_refund_card!, "کارت بازگشت")}
+                        className={`font-mono font-bold hover:underline cursor-pointer ${
+                          isDark ? "text-rose-300" : "text-rose-700"
+                        }`}
+                        dir="ltr"
+                      >
+                        {settleTarget.booking.client_refund_card}
+                      </button>
+                    ) : (
+                      <span className="opacity-75">ثبت نشده (موبایل: {settleTarget.booking.client_phone})</span>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
             <div>
               <label htmlFor="settle-ref" className="block text-xs font-bold mb-1.5">
                 کد مرجع / شماره پیگیری بانکی

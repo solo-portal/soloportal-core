@@ -43,6 +43,10 @@ class Booking(Base):
         Integer, default=0, server_default="0", nullable=False
     )
     tracking_code: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    payer_card_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    paid_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     payment_method: Mapped[str | None] = mapped_column(String(50), nullable=True)
     penalty_amount: Mapped[int] = mapped_column(
         Integer, default=0, server_default="0", nullable=False
