@@ -53,22 +53,37 @@ def _safe_client_email(booking: Booking, current_user: User | None = None) -> st
 
 
 def _calculate_cancellation_financials(booking: Booking, requested_by: str) -> tuple[int, int]:
-    """محاسبه مبلغ جریمه و عودت بر اساس زمان باقی‌مانده تا شروع جلسه و درخواست‌کننده لغو."""
+    """محاسبه مبلغ جریمه و عودت بر اساس زمان ثبت رزرو، زمان باقی‌مانده تا جلسه و درخواست‌کننده لغو."""
     ps = (booking.payment_status or "").upper()
     if ps not in ("PAID", "PAID_HELD") or booking.amount_paid <= 0:
         return 0, 0
     # لغو از سمت متخصص: ۰٪ جریمه (عودت ۱۰۰٪ مبلغ به مراجع)
     if requested_by == "host":
         return 0, booking.amount_paid
-    # لغو از سمت مراجع: بیش از ۲۴ ساعت ۱۰٪ جریمه | کمتر از ۲۴ ساعت ۵۰٪ جریمه
+
+    now = datetime.now(timezone.utc)
     hours_remaining = 0.0
     if booking.slot and booking.slot.start_time:
         hours_remaining = max(
             0.0,
-            (ensure_utc(booking.slot.start_time) - datetime.now(timezone.utc)).total_seconds()
-            / 3600.0,
+            (ensure_utc(booking.slot.start_time) - now).total_seconds() / 3600.0,
         )
-    penalty_percent = 10 if hours_remaining >= 24 else 50
+
+    # لغو توسط مراجع:
+    # - کمتر از ۲۴ ساعت تا جلسه: ۲۵٪ جریمه (عودت ۷۵٪) — حتی داخل ۶ ساعت اول پس از رزرو
+    # - ۲۴ ساعت یا بیشتر تا جلسه و حداکثر تا ۶ ساعت پس از ثبت رزرو: ۰٪ جریمه (عودت ۱۰۰٪)
+    # - ۲۴ ساعت یا بیشتر تا جلسه و پس از ۶ ساعت از ثبت رزرو: ۱۰٪ جریمه (عودت ۹۰٪)
+    if hours_remaining < 24:
+        penalty_percent = 25
+    else:
+        hours_since_booking = float("inf")
+        if booking.created_at is not None:
+            hours_since_booking = max(
+                0.0,
+                (now - ensure_utc(booking.created_at)).total_seconds() / 3600.0,
+            )
+        penalty_percent = 0 if hours_since_booking <= 6 else 10
+
     penalty_amount = round(booking.amount_paid * penalty_percent / 100)
     refund_amount = max(0, booking.amount_paid - penalty_amount)
     return penalty_amount, refund_amount
@@ -1001,7 +1016,7 @@ def reschedule_booking(
             detail="زمان این نوبت گذشته است و امکان جابه‌جایی آن وجود ندارد.",
         )
 
-    # جلوگیری از دور زدن قانون جریمه ۵۰٪ لغو توسط مراجع در کمتر از ۲۴ ساعت مانده به جلسه پولی
+    # جلوگیری از دور زدن قانون جریمه ۲۵٪ لغو توسط مراجع در کمتر از ۲۴ ساعت مانده به جلسه پولی
     if is_client and (booking.payment_status or "").upper() in ("PAID", "PAID_HELD") and booking.slot:
         hours_left = (ensure_utc(booking.slot.start_time) - now).total_seconds() / 3600.0
         if hours_left < 24:

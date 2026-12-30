@@ -121,6 +121,7 @@ interface BookingItem {
   end_time?: string;
   price?: number;
   status: "confirmed" | "cancelled" | string;
+  created_at?: string;
   notes?: string;
   meeting_link?: string | null;
   payment_status?: string;
@@ -458,14 +459,16 @@ export default function FreelancerDashboardPage() {
         isPaid: false,
         totalAmount,
         hoursRemaining: 0,
+        isGraceFree: false,
         penaltyPercent: 0,
         penaltyAmount: 0,
         refundAmount: 0,
       };
     }
 
+    const nowMs = Date.now();
     const startMs = new Date(booking.start_time).getTime();
-    const hoursRemaining = Math.max(0, (startMs - Date.now()) / (1000 * 60 * 60));
+    const hoursRemaining = Math.max(0, (startMs - nowMs) / (1000 * 60 * 60));
 
     // لغو توسط متخصص در هر زمانی بدون جریمه برای مراجع (۱۰۰٪ عودت)
     if (mode === "host") {
@@ -473,20 +476,30 @@ export default function FreelancerDashboardPage() {
         isPaid: true,
         totalAmount,
         hoursRemaining,
+        isGraceFree: false,
         penaltyPercent: 0,
         penaltyAmount: 0,
         refundAmount: totalAmount,
       };
     }
 
-    // لغو توسط مراجع: بیش از ۲۴ ساعت ۱۰٪ جریمه | کمتر از ۲۴ ساعت ۵۰٪ جریمه
-    const penaltyPercent = hoursRemaining >= 24 ? 10 : 50;
+    // لغو توسط مراجع:
+    // - کمتر از ۲۴ ساعت تا جلسه: ۲۵٪ جریمه (حتی داخل ۶ ساعت اول پس از رزرو)
+    // - ۲۴ ساعت یا بیشتر تا جلسه و تا ۶ ساعت پس از ثبت رزرو: ۰٪ جریمه (رایگان)
+    // - ۲۴ ساعت یا بیشتر تا جلسه و پس از ۶ ساعت از ثبت رزرو: ۱۰٪ جریمه
+    const createdMs = booking.created_at ? new Date(booking.created_at).getTime() : NaN;
+    const hoursSinceBooking = Number.isFinite(createdMs)
+      ? Math.max(0, (nowMs - createdMs) / (1000 * 60 * 60))
+      : Number.POSITIVE_INFINITY;
+    const isGraceFree = hoursRemaining >= 24 && hoursSinceBooking <= 6;
+    const penaltyPercent = hoursRemaining < 24 ? 25 : isGraceFree ? 0 : 10;
     const penaltyAmount = Math.round((totalAmount * penaltyPercent) / 100);
     const refundAmount = Math.max(0, totalAmount - penaltyAmount);
     return {
       isPaid: true,
       totalAmount,
       hoursRemaining,
+      isGraceFree,
       penaltyPercent,
       penaltyAmount,
       refundAmount,
@@ -6301,11 +6314,23 @@ export default function FreelancerDashboardPage() {
                     <span className="opacity-75">
                       {bookingToCancel.mode === "host"
                         ? "جریمه لغو (لغو توسط متخصص):"
+                        : fin.isGraceFree
+                        ? "جریمه لغو (مهلت ۶ ساعته پس از رزرو - ۰٪):"
                         : fin.hoursRemaining >= 24
                         ? "جریمه لغو (بیش از ۲۴ ساعت تا جلسه - ۱۰٪):"
-                        : "جریمه لغو (کمتر از ۲۴ ساعت تا جلسه - ۵۰٪):"}
+                        : "جریمه لغو (کمتر از ۲۴ ساعت تا جلسه - ۲۵٪):"}
                     </span>
-                    <strong className={isDark ? "text-rose-400" : "text-rose-700"}>
+                    <strong
+                      className={
+                        fin.penaltyAmount === 0
+                          ? isDark
+                            ? "text-emerald-400"
+                            : "text-emerald-700"
+                          : isDark
+                          ? "text-rose-400"
+                          : "text-rose-700"
+                      }
+                    >
                       {fin.penaltyAmount === 0 ? "بدون جریمه" : formatPrice(fin.penaltyAmount)}
                     </strong>
                   </div>
@@ -6773,7 +6798,7 @@ export default function FreelancerDashboardPage() {
             </div>
 
             <p className="text-[11px] opacity-75 leading-relaxed">
-              قانون لغو: لغو تا ۲۴ ساعت مانده به جلسه با کسر ۱۰٪ جریمه و کمتر از ۲۴ ساعت با کسر ۵۰٪ جریمه انجام می‌شود.
+              قانون لغو: تا ۶ ساعت پس از رزرو رایگان است (مشروط به باقی‌ماندن بیش از ۲۴ ساعت تا جلسه)؛ پس از آن تا ۲۴ ساعت قبل ۱۰٪ و کمتر از ۲۴ ساعت ۲۵٪ جریمه کسر می‌شود.
             </p>
 
             {modalError && (

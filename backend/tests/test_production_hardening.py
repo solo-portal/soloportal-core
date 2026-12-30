@@ -216,7 +216,7 @@ def test_meeting_link_privacy_hoarding_overlap_and_tracking_replay(client, two_u
     )
     assert replay.status_code == 400
 
-    # ۵. پرداخت b2 با کد جدید و تست جلوگیری از دور زدن جریمه ۵۰٪ در کمتر از ۲۴ ساعت با جابه‌جایی
+    # ۵. پرداخت b2 با کد جدید و تست جلوگیری از دور زدن جریمه ۲۵٪ در کمتر از ۲۴ ساعت با جابه‌جایی
     assert (
         client.post(
             f"/api/v1/bookings/{b2_id}/pay",
@@ -234,7 +234,7 @@ def test_meeting_link_privacy_hoarding_overlap_and_tracking_replay(client, two_u
         s2.end_time = now + timedelta(hours=5, minutes=30)
         db.commit()
 
-    # کمتر از ۲۴ ساعت مانده به جلسه پولی -> مراجع نمی‌تواند جابه‌جا کند تا جریمه ۵۰٪ را دور بزند
+    # کمتر از ۲۴ ساعت مانده به جلسه پولی -> مراجع نمی‌تواند جابه‌جا کند تا جریمه ۲۵٪ را دور بزند
     bypass_attempt = client.post(
         f"/api/v1/bookings/{b2_id}/reschedule",
         json={"new_slot_id": slots[2]["id"]},

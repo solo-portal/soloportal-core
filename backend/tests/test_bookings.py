@@ -430,21 +430,67 @@ def test_escrow_duplicate_tracking_and_client_tiered_penalties(client, two_users
     )
     assert pay2.status_code == 200
 
-    # لغو یک‌طرفه توسط مراجع بیش از ۲۴ ساعت قبل -> CANCELLED، REFUND_PENDING، ۱۰٪ جریمه (۱۰۰٬۰۰۰) و ۹۰٪ عودت (۹۰۰٬۰۰۰)
-    cancel_far = client.delete(f"/api/v1/bookings/{b_far['id']}", headers=client_h)
-    assert cancel_far.status_code == 200
-    assert cancel_far.json()["status"] == "CANCELLED"
-    assert cancel_far.json()["payment_status"] == "REFUND_PENDING"
-    assert cancel_far.json()["penalty_amount"] == 100_000
-    assert cancel_far.json()["refund_amount"] == 900_000
+    # ۱) لغو در مهلت ۶ ساعته پس از رزرو با بیش از ۲۴ ساعت تا جلسه -> ۰٪ جریمه و ۱۰۰٪ عودت (۱٬۰۰۰٬۰۰۰)
+    cancel_grace = client.delete(f"/api/v1/bookings/{b_far['id']}", headers=client_h)
+    assert cancel_grace.status_code == 200
+    assert cancel_grace.json()["status"] == "CANCELLED"
+    assert cancel_grace.json()["payment_status"] == "REFUND_PENDING"
+    assert cancel_grace.json()["penalty_amount"] == 0
+    assert cancel_grace.json()["refund_amount"] == 1_000_000
 
-    # لغو یک‌طرفه توسط مراجع کمتر از ۲۴ ساعت قبل -> ۵۰٪ جریمه (۵۰۰٬۰۰۰) و ۵۰٪ عودت (۵۰۰٬۰۰۰)
+    # ۲) لغو پس از گذشت ۶ ساعت از رزرو با بیش از ۲۴ ساعت تا جلسه -> ۱۰٪ جریمه (۱۰۰٬۰۰۰) و ۹۰٪ عودت (۹۰۰٬۰۰۰)
+    slot_far_old = client.post(
+        f"/api/v1/users/{slug}/slots",
+        json={
+            "service_id": srv["id"],
+            "start_time": (now + timedelta(hours=54)).isoformat(),
+            "end_time": (now + timedelta(hours=55)).isoformat(),
+        },
+        headers=host_h,
+    ).json()
+    b_far_old = client.post(
+        "/api/v1/bookings",
+        json={
+            "slot_id": slot_far_old["id"],
+            "service_id": srv["id"],
+            "client_name": "مراجع تست",
+            "client_email": two_users["client"]["email"],
+            "client_phone": "09120001122",
+        },
+        headers=client_h,
+    ).json()
+    assert (
+        client.post(
+            f"/api/v1/bookings/{b_far_old['id']}/pay",
+            json={"tracking_code": "TRK-334455", "payment_method": "CARD_TO_CARD"},
+            headers=client_h,
+        ).status_code
+        == 200
+    )
+    with SessionLocal() as db:
+        from app.models.booking import Booking as BookingModel
+
+        row_old = db.get(BookingModel, b_far_old["id"])
+        assert row_old is not None
+        row_old.created_at = now - timedelta(hours=7)
+        db.commit()
+
+    cancel_far_after_6h = client.delete(
+        f"/api/v1/bookings/{b_far_old['id']}", headers=client_h
+    )
+    assert cancel_far_after_6h.status_code == 200
+    assert cancel_far_after_6h.json()["status"] == "CANCELLED"
+    assert cancel_far_after_6h.json()["payment_status"] == "REFUND_PENDING"
+    assert cancel_far_after_6h.json()["penalty_amount"] == 100_000
+    assert cancel_far_after_6h.json()["refund_amount"] == 900_000
+
+    # ۳) لغو کمتر از ۲۴ ساعت تا جلسه (حتی داخل ۶ ساعت اول پس از رزرو) -> ۲۵٪ جریمه (۲۵۰٬۰۰۰) و ۷۵٪ عودت (۷۵۰٬۰۰۰)
     cancel_near = client.delete(f"/api/v1/bookings/{b_near['id']}", headers=client_h)
     assert cancel_near.status_code == 200
     assert cancel_near.json()["status"] == "CANCELLED"
     assert cancel_near.json()["payment_status"] == "REFUND_PENDING"
-    assert cancel_near.json()["penalty_amount"] == 500_000
-    assert cancel_near.json()["refund_amount"] == 500_000
+    assert cancel_near.json()["penalty_amount"] == 250_000
+    assert cancel_near.json()["refund_amount"] == 750_000
 
     # نوبت پرداخت‌شده‌ای که زمانش گذشته: لغو رد می‌شود (400)، حذف از تاریخچه مراجع مجاز است (200) و درآمد میزبان حفظ می‌شود
     slot_past = client.post(
