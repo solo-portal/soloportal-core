@@ -43,7 +43,7 @@ from app.schemas.time_slot import (
     TimeSlotCreate,
     TimeSlotRead,
 )
-from app.schemas.user import UserCreate, UserDirectoryRead, UserPublicRead, UserRead, UserUpdate
+from app.schemas.user import UserCreate, UserDirectoryRead, UserPublicRead, UserRead, UserUpdate, validate_slug_value
 from app.services.audit import log_audit_event
 from app.services.otp import issue_otp, verify_otp
 
@@ -153,12 +153,22 @@ def update_my_profile(
     """ویرایش پروفایل کاربر لاگین‌شده."""
     if user_in.slug is not None:
         normalized_slug = user_in.slug.lower().strip()
-        existing = get_user_by_slug(db, slug=normalized_slug)
-        if existing and existing.id != current_user.id:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="این شناسه صفحه اختصاصی قبلاً توسط کاربر دیگری انتخاب شده است.",
-            )
+        # فقط هنگام تغییر شناسه صفحه، الگوی جدید و شناسه‌های رزروشده بررسی می‌شوند تا حساب‌های قدیمی مسدود نشوند
+        if normalized_slug != current_user.slug:
+            try:
+                normalized_slug = validate_slug_value(normalized_slug) or normalized_slug
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=str(exc),
+                ) from exc
+            existing = get_user_by_slug(db, slug=normalized_slug)
+            if existing and existing.id != current_user.id:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="این شناسه صفحه اختصاصی قبلاً توسط کاربر دیگری انتخاب شده است.",
+                )
+        user_in.slug = normalized_slug
     try:
         return update_user(db, user=current_user, user_in=user_in)
     except IntegrityError as exc:

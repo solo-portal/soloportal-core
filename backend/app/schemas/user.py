@@ -55,7 +55,7 @@ RESERVED_SLUGS: frozenset[str] = frozenset(
 )
 
 
-def _validate_slug_value(v: str | None) -> str | None:
+def validate_slug_value(v: str | None) -> str | None:
     if v is None:
         return None
     normalized = v.lower().strip()
@@ -68,6 +68,9 @@ def _validate_slug_value(v: str | None) -> str | None:
             "این شناسه صفحه جزو نشانی‌های رزروشده سامانه است. لطفاً نام دیگری انتخاب کنید."
         )
     return normalized
+
+
+_validate_slug_value = validate_slug_value
 
 
 def _validate_phone_value(v: str | None) -> str | None:
@@ -201,8 +204,10 @@ class UserUpdate(BaseModel):
 
     @field_validator("slug")
     @classmethod
-    def validate_slug(cls, v: str | None) -> str | None:
-        return _validate_slug_value(v)
+    def normalize_slug(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        return v.lower().strip()
 
     @field_validator("phone_number")
     @classmethod

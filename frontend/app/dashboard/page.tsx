@@ -990,8 +990,8 @@ export default function FreelancerDashboardPage() {
     }
 
     const bioWordsCount = profileBio.trim() ? profileBio.trim().split(/\s+/).length : 0;
-    if (bioWordsCount > 0 && (bioWordsCount < 20 || bioWordsCount > 150)) {
-      setProfileError("متن «درباره من» در صورت تکمیل باید بین ۲۰ تا ۱۵۰ کلمه باشد.");
+    if (bioWordsCount > 0 && (bioWordsCount < 5 || bioWordsCount > 150)) {
+      setProfileError("متن «درباره من» در صورت تکمیل باید بین ۵ تا ۱۵۰ کلمه باشد.");
       return;
     }
 
@@ -1019,7 +1019,7 @@ export default function FreelancerDashboardPage() {
           method: "PUT",
           body: JSON.stringify({
             full_name: profileFullName.trim(),
-            slug: profileSlug.trim() ? profileSlug.trim().toLowerCase() : undefined,
+            slug: trimmedSlug && trimmedSlug !== userSlug ? trimmedSlug : undefined,
             headline: profileHeadline.trim() || null,
             bio: profileBio.trim() || null,
             avatar_url: profileAvatarUrl || null,
@@ -5430,11 +5430,11 @@ export default function FreelancerDashboardPage() {
                       <div>
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                           <label className="block text-xs font-semibold">
-                            درباره من / سوابق و معرفی تخصصی (حداقل ۲۰ و حداکثر ۱۵۰ کلمه)
+                            درباره من / سوابق و معرفی تخصصی (حداقل ۵ و حداکثر ۱۵۰ کلمه)
                           </label>
                           <span
                             className={`text-[11px] font-medium ${
-                              bioWordCount > 0 && bioWordCount < 20
+                              bioWordCount > 0 && bioWordCount < 5
                                 ? isDark
                                   ? "text-amber-400"
                                   : "text-amber-700"
