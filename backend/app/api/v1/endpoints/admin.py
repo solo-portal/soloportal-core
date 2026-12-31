@@ -4,7 +4,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.config import settings
 from app.core.deps import get_client_ip, get_current_admin_user
+from app.core.rate_limit import rate_limiter
 from app.crud.booking import release_expired_pending_bookings
 from app.crud.time_slot import ensure_utc
 from app.db.session import get_db
@@ -22,7 +24,12 @@ from app.models.user import User
 from app.schemas.booking import AdminSettlementRequest
 from app.schemas.user import _validate_bank_card_value
 from app.services.audit import log_audit_event
-from app.services.notifications import create_notification, send_email_safe
+from app.services.notifications import (
+    create_notification,
+    fetch_bale_recent_chats,
+    send_bale_message_safe,
+    send_email_safe,
+)
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 platform_router = APIRouter(prefix="/platform", tags=["platform"])
@@ -74,18 +81,91 @@ def get_public_platform_payment_info(db: Session = Depends(get_db)):
     }
 
 
+class BaleTestRequest(BaseModel):
+    chat_id: str | None = Field(default=None, max_length=64)
+
+
 @router.get("/settings/payment")
 def admin_get_payment_settings(
     db: Session = Depends(get_db),
     admin_user: User = Depends(get_current_admin_user),
 ):
-    """مشاهده تنظیمات حساب واسط در پنل مدیریت."""
+    """مشاهده تنظیمات حساب واسط و وضعیت اتصال بازوی بله در پنل مدیریت."""
     cfg = _get_or_create_platform_settings(db)
     return {
         "escrow_card_number": cfg.escrow_card_number,
         "escrow_card_holder": cfg.escrow_card_holder,
         "commission_percent": cfg.commission_percent,
         "updated_at": cfg.updated_at,
+        "bale_token_configured": settings.bale_token_configured,
+        "bale_configured": settings.bale_configured,
+        "bale_chat_ids_count": len(settings.bale_admin_chat_ids),
+    }
+
+
+@router.get("/settings/bale/chats")
+def admin_discover_bale_chats(
+    request: Request,
+    admin_user: User = Depends(get_current_admin_user),
+):
+    """شناسایی خودکار شناسه چت‌ها و گروه‌هایی که اخیراً به بات بله پیام داده‌اند."""
+    rate_limiter.check(f"bale_chats:admin:{admin_user.id}", max_requests=15, window_seconds=60)
+    try:
+        chats = fetch_bale_recent_chats()
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    return {"chats": chats}
+
+
+@router.post("/settings/bale/test")
+def admin_send_bale_test(
+    request: Request,
+    payload: BaleTestRequest | None = None,
+    admin_user: User = Depends(get_current_admin_user),
+):
+    """ارسال پیام آزمایشی برای اطمینان از اتصال صحیح بات بله به پنل مدیریت."""
+    rate_limiter.check(f"bale_test:admin:{admin_user.id}", max_requests=10, window_seconds=60)
+    if not settings.bale_token_configured:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="متغیر BALE_BOT_TOKEN روی سرور تنظیم نشده است. ابتدا توکن @botfather را در رانفلر ثبت کنید.",
+        )
+
+    custom_chat = (payload.chat_id or "").strip() if payload else ""
+    targets = [custom_chat] if custom_chat else settings.bale_admin_chat_ids
+    if not targets:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="شناسه چت (BALE_ADMIN_CHAT_ID) هنوز تنظیم نشده است. ابتدا دکمه «شناسایی خودکار چت‌ها» را بزنید.",
+        )
+
+    admin_url = f"{(settings.APP_PUBLIC_URL or 'https://timeeno.ir').rstrip('/')}/admin"
+    test_text = (
+        "✅ اتصال بات مالی تایمینو (سولوپورتال) با موفقیت برقرار شد!\n\n"
+        "از این پس گزارش آنی واریزها، لغو نوبت‌های پولی (صف بازگشت وجه) و جلسات آماده تسویه "
+        "بلافاصله به این گفتگو ارسال خواهد شد.\n\n"
+        f"🔗 پنل مدیریت: {admin_url}"
+    )
+    sent = 0
+    failed = 0
+    for cid in targets:
+        if send_bale_message_safe(cid, test_text):
+            sent += 1
+        else:
+            failed += 1
+
+    if sent == 0:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="ارسال پیام تست به بله ناموفق بود. مطمئن شوید قبلاً به بات /start زده‌اید یا بات عضو گروه است و شناسه چت صحیح می‌باشد.",
+        )
+
+    return {
+        "message": f"پیام تست با موفقیت به {sent} گفتگوی بله ارسال شد.",
+        "sent_count": sent,
+        "failed_count": failed,
     }
 
 

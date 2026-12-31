@@ -27,6 +27,16 @@ interface PlatformPaymentSettings {
   escrow_card_holder: string;
   commission_percent: number;
   updated_at?: string | null;
+  bale_token_configured?: boolean;
+  bale_configured?: boolean;
+  bale_chat_ids_count?: number;
+}
+
+interface BaleDiscoveredChat {
+  chat_id: string;
+  type: string;
+  title: string;
+  username?: string | null;
 }
 
 interface AdminBookingRow {
@@ -249,6 +259,13 @@ export default function AdminPanelPage() {
   const [escrowUpdatedAt, setEscrowUpdatedAt] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
 
+  const [baleTokenConfigured, setBaleTokenConfigured] = useState(false);
+  const [baleConfigured, setBaleConfigured] = useState(false);
+  const [baleChatCount, setBaleChatCount] = useState(0);
+  const [baleChats, setBaleChats] = useState<BaleDiscoveredChat[]>([]);
+  const [baleDiscovering, setBaleDiscovering] = useState(false);
+  const [baleTesting, setBaleTesting] = useState(false);
+
   const showToast = useCallback((type: "ok" | "err", text: string) => {
     setToast({ type, text });
     setTimeout(() => setToast(null), 4000);
@@ -324,6 +341,9 @@ export default function AdminPanelPage() {
         setEscrowCardInput(payCfg.escrow_card_number || "");
         setEscrowHolderInput(payCfg.escrow_card_holder || "");
         setEscrowUpdatedAt(payCfg.updated_at || null);
+        setBaleTokenConfigured(Boolean(payCfg.bale_token_configured));
+        setBaleConfigured(Boolean(payCfg.bale_configured));
+        setBaleChatCount(payCfg.bale_chat_ids_count || 0);
       }
     } catch (err: unknown) {
       if (err instanceof ApiError && err.status === 401) {
@@ -420,6 +440,50 @@ export default function AdminPanelPage() {
       showToast("err", err instanceof Error ? err.message : "خطا در ذخیره تنظیمات حساب واسط.");
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleDiscoverBaleChats = async () => {
+    setBaleDiscovering(true);
+    try {
+      const res = await apiRequest<{ chats: BaleDiscoveredChat[] }>(
+        "/admin/settings/bale/chats",
+        { method: "GET" },
+        true
+      );
+      const list = Array.isArray(res?.chats) ? res.chats : [];
+      setBaleChats(list);
+      if (list.length === 0) {
+        showToast(
+          "err",
+          "هنوز هیچ گفتگویی پیدا نشد؛ ابتدا در بله یک پیام (مثل /start) به بات خود بفرستید و دوباره تلاش کنید."
+        );
+      } else {
+        showToast("ok", `${list.length.toLocaleString("fa-IR")} گفتگو/گروه شناسایی شد.`);
+      }
+    } catch (err: unknown) {
+      showToast("err", err instanceof Error ? err.message : "خطا در شناسایی چت‌های بله.");
+    } finally {
+      setBaleDiscovering(false);
+    }
+  };
+
+  const handleSendBaleTest = async (customChatId?: string) => {
+    setBaleTesting(true);
+    try {
+      const res = await apiRequest<{ message?: string }>(
+        "/admin/settings/bale/test",
+        {
+          method: "POST",
+          body: JSON.stringify(customChatId ? { chat_id: customChatId } : {}),
+        },
+        true
+      );
+      showToast("ok", res?.message || "پیام تست با موفقیت به بله ارسال شد.");
+    } catch (err: unknown) {
+      showToast("err", err instanceof Error ? err.message : "خطا در ارسال پیام تست به بله.");
+    } finally {
+      setBaleTesting(false);
     }
   };
 
@@ -744,7 +808,7 @@ export default function AdminPanelPage() {
               ["finance", "💳 صف تسویه و حساب واسط"],
               ["users", "👥 مدیریت کاربران و دسترسی‌ها"],
               ["audit", "🛡️ گزارش رویدادها و امنیت"],
-              ["settings", "⚙️ تنظیمات کارت واسط"],
+              ["settings", "⚙️ تنظیمات مالی و بله"],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -1358,63 +1422,191 @@ export default function AdminPanelPage() {
             </div>
           </section>
         ) : (
-          <section className={`${cardClass} max-w-xl space-y-4`}>
-            <div>
-              <h2 className="text-base font-extrabold">تنظیمات کارت حساب واسط پلتفرم</h2>
-              <p className="text-xs opacity-75 mt-1 leading-relaxed">
-                این شماره کارت و نام صاحب حساب به‌صورت زنده در فرم پرداخت تمام مراجعان نمایش داده می‌شود. هر زمان آن را تغییر دهید، بلافاصله بدون نیاز به راه‌اندازی مجدد سرور اعمال خواهد شد.
-              </p>
-            </div>
-            <form onSubmit={handleSaveEscrowSettings} className="space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            <section className={`${cardClass} space-y-4`}>
               <div>
-                <label htmlFor="escrow-card" className="block text-xs font-bold mb-1.5">
-                  شماره کارت ۱۶ رقمی حساب واسط *
-                </label>
-                <input
-                  id="escrow-card"
-                  type="text"
-                  dir="ltr"
-                  value={escrowCardInput}
-                  onChange={(e) => setEscrowCardInput(e.target.value.replace(/[^0-9۰-۹٠-٩\-\s]/g, ""))}
-                  placeholder="6037-6976-4456-7411"
-                  className={
-                    isDark
-                      ? "w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/20 text-sm text-white text-left font-mono"
-                      : "w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#98D8D0] text-sm text-[#04222B] text-left font-mono"
-                  }
-                />
-              </div>
-              <div>
-                <label htmlFor="escrow-holder" className="block text-xs font-bold mb-1.5">
-                  نام صاحب حساب واسط *
-                </label>
-                <input
-                  id="escrow-holder"
-                  type="text"
-                  value={escrowHolderInput}
-                  onChange={(e) => setEscrowHolderInput(e.target.value)}
-                  placeholder="مثلاً: کسرا باقری (حساب واسط تایمینو)"
-                  className={
-                    isDark
-                      ? "w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/20 text-sm text-white"
-                      : "w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#98D8D0] text-sm text-[#04222B]"
-                  }
-                />
-              </div>
-              {escrowUpdatedAt && (
-                <p className="text-[11px] opacity-70">
-                  آخرین به‌روزرسانی: {formatJalali(escrowUpdatedAt)}
+                <h2 className="text-base font-extrabold">تنظیمات کارت حساب واسط پلتفرم</h2>
+                <p className="text-xs opacity-75 mt-1 leading-relaxed">
+                  این شماره کارت و نام صاحب حساب به‌صورت زنده در فرم پرداخت تمام مراجعان نمایش داده می‌شود. هر زمان آن را تغییر دهید، بلافاصله بدون نیاز به راه‌اندازی مجدد سرور اعمال خواهد شد.
                 </p>
-              )}
-              <button
-                type="submit"
-                disabled={savingSettings}
-                className="px-5 py-2.5 rounded-xl bg-[#1D8B94] hover:bg-[#4FB8B4] text-white text-xs font-bold cursor-pointer disabled:opacity-60 transition"
+              </div>
+              <form onSubmit={handleSaveEscrowSettings} className="space-y-4">
+                <div>
+                  <label htmlFor="escrow-card" className="block text-xs font-bold mb-1.5">
+                    شماره کارت ۱۶ رقمی حساب واسط *
+                  </label>
+                  <input
+                    id="escrow-card"
+                    type="text"
+                    dir="ltr"
+                    value={escrowCardInput}
+                    onChange={(e) => setEscrowCardInput(e.target.value.replace(/[^0-9۰-۹٠-٩\-\s]/g, ""))}
+                    placeholder="6037-6976-4456-7411"
+                    className={
+                      isDark
+                        ? "w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/20 text-sm text-white text-left font-mono"
+                        : "w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#98D8D0] text-sm text-[#04222B] text-left font-mono"
+                    }
+                  />
+                </div>
+                <div>
+                  <label htmlFor="escrow-holder" className="block text-xs font-bold mb-1.5">
+                    نام صاحب حساب واسط *
+                  </label>
+                  <input
+                    id="escrow-holder"
+                    type="text"
+                    value={escrowHolderInput}
+                    onChange={(e) => setEscrowHolderInput(e.target.value)}
+                    placeholder="مثلاً: کسرا باقری (حساب واسط تایمینو)"
+                    className={
+                      isDark
+                        ? "w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/20 text-sm text-white"
+                        : "w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#98D8D0] text-sm text-[#04222B]"
+                    }
+                  />
+                </div>
+                {escrowUpdatedAt && (
+                  <p className="text-[11px] opacity-70">
+                    آخرین به‌روزرسانی: {formatJalali(escrowUpdatedAt)}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={savingSettings}
+                  className="px-5 py-2.5 rounded-xl bg-[#1D8B94] hover:bg-[#4FB8B4] text-white text-xs font-bold cursor-pointer disabled:opacity-60 transition"
+                >
+                  {savingSettings ? "در حال ذخیره..." : "ذخیره مشخصات حساب واسط ✓"}
+                </button>
+              </form>
+            </section>
+
+            {/* کارت اتصال رایگان به بازو (بات) پیام‌رسان بله */}
+            <section className={`${cardClass} space-y-4`}>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-extrabold">اعلان آنی مالی در پیام‌رسان بله (رایگان)</h2>
+                  <p className="text-xs opacity-75 mt-1 leading-relaxed">
+                    با اتصال بازوی بله، گزارش فوری واریزها، لغو نوبت‌های پولی و جلسات آماده تسویه در کمتر از ۱ ثانیه به چت یا گروه مدیران ارسال می‌شود.
+                  </p>
+                </div>
+                <span
+                  className={
+                    baleConfigured
+                      ? isDark
+                        ? "px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30"
+                        : "px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-300"
+                      : baleTokenConfigured
+                      ? isDark
+                        ? "px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/30"
+                        : "px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-300"
+                      : isDark
+                      ? "px-2.5 py-1 rounded-full text-[11px] font-bold bg-white/10 text-[#98D8D0]"
+                      : "px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#F2F8F6] text-[#0A3D4A] border border-[#98D8D0]/60"
+                  }
+                >
+                  {baleConfigured
+                    ? `✓ فعال (${baleChatCount.toLocaleString("fa-IR")} گفتگو)`
+                    : baleTokenConfigured
+                    ? "⏳ منتظر شناسه چت"
+                    : "غیرفعال"}
+                </span>
+              </div>
+
+              <div
+                className={
+                  isDark
+                    ? "p-3.5 rounded-2xl bg-white/5 border border-white/10 text-xs space-y-1.5 leading-relaxed"
+                    : "p-3.5 rounded-2xl bg-[#F2F8F6] border border-[#98D8D0]/50 text-xs space-y-1.5 leading-relaxed"
+                }
               >
-                {savingSettings ? "در حال ذخیره..." : "ذخیره مشخصات حساب واسط ✓"}
-              </button>
-            </form>
-          </section>
+                <div className="font-bold">راهنمای راه‌اندازی سریع (۲ دقیقه):</div>
+                <div>
+                  ۱. در پیام‌رسان بله به <span dir="ltr" className="font-mono font-bold">@botfather</span> پیام{" "}
+                  <span dir="ltr" className="font-mono font-bold">/newbot</span> بدهید و توکن بازو را بگیرید.
+                </div>
+                <div>
+                  ۲. توکن را در متغیر محیطی <span dir="ltr" className="font-mono font-bold">BALE_BOT_TOKEN</span> سرویس بک‌اند رانفلر ثبت کنید و یک پیام به بات (یا گروه دارای بات) بفرستید.
+                </div>
+                <div>
+                  ۳. دکمه «شناسایی خودکار چت‌ها» را بزنید، شناسه عددی را کپی کرده و در{" "}
+                  <span dir="ltr" className="font-mono font-bold">BALE_ADMIN_CHAT_ID</span> بگذارید (چند شناسه را می‌توانید با کاما جدا کنید).
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={baleDiscovering || !baleTokenConfigured}
+                  onClick={handleDiscoverBaleChats}
+                  className={
+                    isDark
+                      ? "px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-50 text-xs font-bold cursor-pointer disabled:cursor-not-allowed transition"
+                      : "px-4 py-2 rounded-xl bg-[#E2F4F0] hover:bg-[#98D8D0]/50 disabled:opacity-50 text-[#04222B] text-xs font-bold cursor-pointer disabled:cursor-not-allowed transition"
+                  }
+                >
+                  {baleDiscovering ? "در حال بررسی..." : "🔍 شناسایی خودکار چت‌ها و گروه‌ها"}
+                </button>
+                <button
+                  type="button"
+                  disabled={baleTesting || !baleConfigured}
+                  onClick={() => handleSendBaleTest()}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer disabled:cursor-not-allowed transition"
+                >
+                  {baleTesting ? "در حال ارسال..." : "📨 ارسال پیام تست به بله"}
+                </button>
+              </div>
+
+              {baleChats.length > 0 && (
+                <div className="space-y-2 pt-1">
+                  <div className="text-[11px] font-bold opacity-80">گفتگوهای شناسایی‌شده:</div>
+                  {baleChats.map((c) => (
+                    <div
+                      key={c.chat_id}
+                      className={
+                        isDark
+                          ? "p-3 rounded-xl bg-white/5 border border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs"
+                          : "p-3 rounded-xl bg-white border border-[#98D8D0]/60 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      }
+                    >
+                      <div>
+                        <div className="font-bold">
+                          {c.title}{" "}
+                          <span className="text-[10px] font-normal opacity-70">
+                            ({c.type === "private" ? "چت شخصی" : "گروه / کانال"})
+                          </span>
+                        </div>
+                        <div className="text-[11px] font-mono opacity-80" dir="ltr">
+                          Chat ID: {c.chat_id}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => copyText(c.chat_id, "شناسه چت بله")}
+                          className={
+                            isDark
+                              ? "px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold cursor-pointer"
+                              : "px-2.5 py-1 rounded-lg bg-[#E2F4F0] hover:bg-[#98D8D0]/50 text-[#04222B] text-[11px] font-bold cursor-pointer"
+                          }
+                        >
+                          کپی شناسه
+                        </button>
+                        <button
+                          type="button"
+                          disabled={baleTesting}
+                          onClick={() => handleSendBaleTest(c.chat_id)}
+                          className="px-2.5 py-1 rounded-lg bg-[#1D8B94] hover:bg-[#4FB8B4] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          تست ارسال
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
         )}
       </main>
 

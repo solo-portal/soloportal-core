@@ -47,6 +47,12 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: str | None = None
     SMTP_FROM: str | None = None
 
+    # تنظیمات اختیاری بازو (بات) پیام‌رسان بله برای اطلاع‌رسانی آنی مالی به ادمین (رایگان)
+    BALE_BOT_TOKEN: str | None = None
+    BALE_ADMIN_CHAT_ID: str | None = None
+    BALE_API_BASE_URL: str = "https://tapi.bale.ai"
+    APP_PUBLIC_URL: str = "https://timeeno.ir"
+
     model_config = SettingsConfigDict(
         env_file=BACKEND_DIR / ".env",
         env_file_encoding="utf-8",
@@ -66,6 +72,22 @@ class Settings(BaseSettings):
     @property
     def smtp_configured(self) -> bool:
         return bool(self.SMTP_HOST and self.SMTP_USER and self.SMTP_PASSWORD)
+
+    @property
+    def bale_token_configured(self) -> bool:
+        return bool((self.BALE_BOT_TOKEN or "").strip())
+
+    @property
+    def bale_admin_chat_ids(self) -> list[str]:
+        return [
+            cid.strip()
+            for cid in (self.BALE_ADMIN_CHAT_ID or "").split(",")
+            if cid.strip()
+        ]
+
+    @property
+    def bale_configured(self) -> bool:
+        return bool(self.bale_token_configured and self.bale_admin_chat_ids)
 
     @property
     def admin_emails_set(self) -> set[str]:

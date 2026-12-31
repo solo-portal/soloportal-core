@@ -3,6 +3,7 @@ from email.utils import formataddr, formatdate, make_msgid
 import html
 import logging
 import smtplib
+import httpx
 from fastapi import BackgroundTasks
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -12,6 +13,115 @@ from app.models.notification import Notification
 from app.models.user import User
 
 logger = logging.getLogger("soloportal.notifications")
+
+_BALE_NOTIF_ICONS = {
+    "admin_payment_received": "💰",
+    "admin_refund_pending": "🔴",
+    "admin_ready_for_settlement": "✅",
+}
+
+
+def send_bale_message_safe(chat_id: str, text: str) -> bool:
+    """ارسال امن و غیرمسدودکننده پیام متنی به بازو (بات) بله بدون افشای توکن در لاگ."""
+    token = (settings.BALE_BOT_TOKEN or "").strip()
+    clean_chat_id = (chat_id or "").strip()
+    if not token or not clean_chat_id:
+        return False
+
+    base_url = (settings.BALE_API_BASE_URL or "https://tapi.bale.ai").rstrip("/")
+    url = f"{base_url}/bot{token}/sendMessage"
+    try:
+        resp = httpx.post(
+            url,
+            json={"chat_id": clean_chat_id, "text": text},
+            timeout=6.0,
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            if isinstance(data, dict) and data.get("ok") is True:
+                return True
+            logger.warning(
+                "Bale sendMessage rejected for chat_id=%s (desc=%s)",
+                clean_chat_id,
+                data.get("description") if isinstance(data, dict) else "unknown",
+            )
+            return False
+        logger.warning(
+            "Bale sendMessage HTTP %s for chat_id=%s",
+            resp.status_code,
+            clean_chat_id,
+        )
+        return False
+    except Exception as exc:
+        logger.warning(
+            "Failed to send Bale message to chat_id=%s: %s",
+            clean_chat_id,
+            type(exc).__name__,
+        )
+        return False
+
+
+def fetch_bale_recent_chats() -> list[dict]:
+    """خواندن چت‌ها و گروه‌های اخیر که به بات پیام داده‌اند تا ادمین Chat ID خود را پیدا کند."""
+    token = (settings.BALE_BOT_TOKEN or "").strip()
+    if not token:
+        raise ValueError("متغیر BALE_BOT_TOKEN روی سرور تنظیم نشده است.")
+
+    base_url = (settings.BALE_API_BASE_URL or "https://tapi.bale.ai").rstrip("/")
+    url = f"{base_url}/bot{token}/getUpdates"
+    try:
+        resp = httpx.get(url, params={"limit": 30}, timeout=6.0)
+        resp.raise_for_status()
+        payload = resp.json()
+    except Exception as exc:
+        raise RuntimeError(
+            "برقراری ارتباط با سرور پیام‌رسان بله ناموفق بود. لطفاً صحت BALE_BOT_TOKEN را بررسی کنید."
+        ) from exc
+
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        raise RuntimeError(
+            "توکن بازوی بله معتبر نیست یا توسط سرور بله رد شد. لطفاً توکن @botfather را بررسی کنید."
+        )
+
+    chats_by_id: dict[str, dict] = {}
+    for update in payload.get("result") or []:
+        if not isinstance(update, dict):
+            continue
+        chat_obj = None
+        for key in ("message", "edited_message", "channel_post", "my_chat_member"):
+            container = update.get(key)
+            if isinstance(container, dict) and isinstance(container.get("chat"), dict):
+                chat_obj = container["chat"]
+                break
+        if not chat_obj or chat_obj.get("id") is None:
+            continue
+        cid = str(chat_obj["id"])
+        chat_type = str(chat_obj.get("type") or "private")
+        title = (
+            chat_obj.get("title")
+            or " ".join(
+                p
+                for p in (chat_obj.get("first_name"), chat_obj.get("last_name"))
+                if isinstance(p, str) and p.strip()
+            )
+            or chat_obj.get("username")
+            or f"چت {cid}"
+        )
+        chats_by_id[cid] = {
+            "chat_id": cid,
+            "type": chat_type,
+            "title": str(title).strip(),
+            "username": chat_obj.get("username"),
+        }
+
+    return list(chats_by_id.values())
+
+
+def _build_admin_bale_text(title: str, email_body: str, notif_type: str) -> str:
+    icon = _BALE_NOTIF_ICONS.get(notif_type, "🔔")
+    admin_url = f"{(settings.APP_PUBLIC_URL or 'https://timeeno.ir').rstrip('/')}/admin"
+    clean_body = "\n".join(line.strip() for line in email_body.splitlines() if line.strip())
+    return f"{icon} {title}\n\n{clean_body}\n\n🔗 پنل مدیریت: {admin_url}"
 
 
 def create_notification(
@@ -83,6 +193,14 @@ def notify_all_admins(
             background_tasks.add_task(send_email_safe, target_email, email_subject, email_body)
         else:
             send_email_safe(target_email, email_subject, email_body)
+
+    if settings.bale_configured:
+        bale_text = _build_admin_bale_text(title, email_body, notif_type)
+        for chat_id in settings.bale_admin_chat_ids:
+            if background_tasks is not None:
+                background_tasks.add_task(send_bale_message_safe, chat_id, bale_text)
+            else:
+                send_bale_message_safe(chat_id, bale_text)
 
     return len(admins)
 

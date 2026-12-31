@@ -515,3 +515,129 @@ def test_admin_financial_alerts_payer_card_last4_and_escrow_settings(client, two
                 db.add(cfg)
                 db.commit()
         _cleanup_email(admin_email)
+
+
+def test_bale_bot_admin_alert_discovery_and_test_endpoint(client, two_users, monkeypatch):
+    """پوشش ارسال پیام بله در notify_all_admins، شناسایی خودکار Chat ID و اندپوینت تست ادمین."""
+    from app.core.config import settings
+    from app.services import notifications as notif_mod
+
+    sent_calls: list[tuple[str, str]] = []
+
+    class _FakeResp:
+        def __init__(self, status_code: int, payload: dict):
+            self.status_code = status_code
+            self._payload = payload
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise RuntimeError("http error")
+
+        def json(self):
+            return self._payload
+
+    def _fake_post(url: str, json: dict, timeout: float = 6.0):
+        assert "/botTEST_TOKEN_123/sendMessage" in url
+        sent_calls.append((str(json["chat_id"]), str(json["text"])))
+        return _FakeResp(200, {"ok": True, "result": {"message_id": 1}})
+
+    def _fake_get(url: str, params: dict | None = None, timeout: float = 6.0):
+        assert "/botTEST_TOKEN_123/getUpdates" in url
+        return _FakeResp(
+            200,
+            {
+                "ok": True,
+                "result": [
+                    {
+                        "update_id": 10,
+                        "message": {
+                            "chat": {
+                                "id": 987654321,
+                                "type": "private",
+                                "first_name": "کسرا",
+                                "last_name": "باقری",
+                                "username": "kasra",
+                            }
+                        },
+                    },
+                    {
+                        "update_id": 11,
+                        "message": {
+                            "chat": {
+                                "id": -100112233,
+                                "type": "group",
+                                "title": "گروه مالی تایمینو",
+                            }
+                        },
+                    },
+                ],
+            },
+        )
+
+    monkeypatch.setattr(notif_mod.httpx, "post", _fake_post)
+    monkeypatch.setattr(notif_mod.httpx, "get", _fake_get)
+    monkeypatch.setattr(settings, "BALE_BOT_TOKEN", "TEST_TOKEN_123")
+    monkeypatch.setattr(settings, "BALE_ADMIN_CHAT_ID", "987654321,-100112233")
+
+    uid = uuid.uuid4().hex[:8]
+    admin_email = f"admin_bale_{uid}@example.com"
+    admin_slug = f"admin-bale-{uid}"
+    pw = "AdminBalePass123!"
+    try:
+        assert (
+            client.post(
+                "/api/v1/users",
+                json={"email": admin_email, "full_name": "مدیر بله", "slug": admin_slug, "password": pw},
+            ).status_code
+            == 201
+        )
+        with SessionLocal() as db:
+            adm = db.query(User).filter(User.email == admin_email).first()
+            assert adm is not None
+            adm.role = "admin"
+            adm.is_email_verified = True
+            db.commit()
+
+        admin_token = client.post(
+            "/api/v1/auth/login", json={"email": admin_email, "password": pw}
+        ).json()["access_token"]
+        admin_h = {"Authorization": f"Bearer {admin_token}"}
+
+        # ۱. وضعیت اتصال بله در settings/payment
+        st = client.get("/api/v1/admin/settings/payment", headers=admin_h)
+        assert st.status_code == 200
+        assert st.json()["bale_token_configured"] is True
+        assert st.json()["bale_configured"] is True
+        assert st.json()["bale_chat_ids_count"] == 2
+
+        # ۲. شناسایی خودکار چت‌ها (کاربر عادی 403 می‌گیرد)
+        assert client.get("/api/v1/admin/settings/bale/chats", headers=two_users["client_headers"]).status_code == 403
+        chats_res = client.get("/api/v1/admin/settings/bale/chats", headers=admin_h)
+        assert chats_res.status_code == 200
+        chats = chats_res.json()["chats"]
+        assert len(chats) == 2
+        assert {c["chat_id"] for c in chats} == {"987654321", "-100112233"}
+
+        # ۳. ارسال پیام تست به همه چت‌های تنظیم‌شده
+        test_res = client.post("/api/v1/admin/settings/bale/test", json={}, headers=admin_h)
+        assert test_res.status_code == 200
+        assert test_res.json()["sent_count"] == 2
+        assert len(sent_calls) == 2
+
+        # ۴. فراخوانی مستقیم notify_all_admins -> ارسال پیام بله با لینک /admin
+        sent_calls.clear()
+        with SessionLocal() as db:
+            notif_mod.notify_all_admins(
+                db,
+                None,
+                title="[واریز جدید به حساب واسط] نوبت SP-99",
+                message="مبلغ ۱۵۰,۰۰۰ تومان ثبت شد",
+                email_subject="واریز جدید",
+                email_body="مبلغ ۱۵۰,۰۰۰ تومان از کارت ****-7411 واریز شد.",
+                notif_type="admin_payment_received",
+            )
+        assert len(sent_calls) == 2
+        assert "💰" in sent_calls[0][1]
+        assert "https://timeeno.ir/admin" in sent_calls[0][1]
+    finally:
+        _cleanup_email(admin_email)
