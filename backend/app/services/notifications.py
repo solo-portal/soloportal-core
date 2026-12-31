@@ -21,12 +21,21 @@ _BALE_NOTIF_ICONS = {
 }
 
 
-def send_bale_message_safe(chat_id: str, text: str) -> bool:
-    """ارسال امن و غیرمسدودکننده پیام متنی به بازو (بات) بله بدون افشای توکن در لاگ."""
-    token = (settings.BALE_BOT_TOKEN or "").strip()
+def _clean_bale_token() -> str:
+    raw = (settings.BALE_BOT_TOKEN or "").strip().strip('"').strip("'").strip()
+    if raw.lower().startswith("bot") and ":" in raw[3:]:
+        prefix = raw[3:].split(":", 1)[0]
+        if prefix.isdigit():
+            raw = raw[3:]
+    return raw
+
+
+def send_bale_message_with_error(chat_id: str, text: str) -> tuple[bool, str | None]:
+    """ارسال امن پیام متنی به بازو (بات) بله و بازگرداندن علت خطا در صورت عدم موفقیت (بدون افشای توکن)."""
+    token = _clean_bale_token()
     clean_chat_id = (chat_id or "").strip()
     if not token or not clean_chat_id:
-        return False
+        return False, "توکن یا شناسه چت بله تنظیم نشده است."
 
     base_url = (settings.BALE_API_BASE_URL or "https://tapi.bale.ai").rstrip("/")
     url = f"{base_url}/bot{token}/sendMessage"
@@ -34,53 +43,88 @@ def send_bale_message_safe(chat_id: str, text: str) -> bool:
         resp = httpx.post(
             url,
             json={"chat_id": clean_chat_id, "text": text},
-            timeout=6.0,
+            timeout=12.0,
         )
-        if resp.status_code == 200:
-            data = resp.json()
-            if isinstance(data, dict) and data.get("ok") is True:
-                return True
-            logger.warning(
-                "Bale sendMessage rejected for chat_id=%s (desc=%s)",
-                clean_chat_id,
-                data.get("description") if isinstance(data, dict) else "unknown",
-            )
-            return False
+        data: dict = {}
+        try:
+            parsed = resp.json()
+            if isinstance(parsed, dict):
+                data = parsed
+        except Exception:
+            data = {}
+
+        if resp.status_code == 200 and data.get("ok") is True:
+            return True, None
+
+        desc = str(data.get("description") or "").strip()
         logger.warning(
-            "Bale sendMessage HTTP %s for chat_id=%s",
+            "Bale sendMessage failed HTTP %s for chat_id=%s (desc=%s)",
             resp.status_code,
             clean_chat_id,
+            desc or "unknown",
         )
-        return False
+        if resp.status_code in (401, 404) or "unauthorized" in desc.lower():
+            return (
+                False,
+                "توکن بازوی بله (BALE_BOT_TOKEN) نامعتبر است (خطای ۴۰۱). لطفاً توکن دریافتی از @botfather را در رانفلر بررسی کنید.",
+            )
+        return (
+            False,
+            f"سرور بله پیام را نپذیرفت (کد {resp.status_code}{f' - {desc}' if desc else ''}). مطمئن شوید به بات /start زده‌اید یا بات عضو گروه است.",
+        )
     except Exception as exc:
         logger.warning(
             "Failed to send Bale message to chat_id=%s: %s",
             clean_chat_id,
             type(exc).__name__,
         )
-        return False
+        return (
+            False,
+            f"اتصال سرور به پیام‌رسان بله با خطا مواجه شد ({type(exc).__name__}).",
+        )
+
+
+def send_bale_message_safe(chat_id: str, text: str) -> bool:
+    """ارسال امن و غیرمسدودکننده پیام متنی به بازو (بات) بله بدون افشای توکن در لاگ."""
+    ok, _ = send_bale_message_with_error(chat_id, text)
+    return ok
 
 
 def fetch_bale_recent_chats() -> list[dict]:
     """خواندن چت‌ها و گروه‌های اخیر که به بات پیام داده‌اند تا ادمین Chat ID خود را پیدا کند."""
-    token = (settings.BALE_BOT_TOKEN or "").strip()
+    token = _clean_bale_token()
     if not token:
         raise ValueError("متغیر BALE_BOT_TOKEN روی سرور تنظیم نشده است.")
 
     base_url = (settings.BALE_API_BASE_URL or "https://tapi.bale.ai").rstrip("/")
     url = f"{base_url}/bot{token}/getUpdates"
     try:
-        resp = httpx.get(url, params={"limit": 30}, timeout=6.0)
-        resp.raise_for_status()
-        payload = resp.json()
+        resp = httpx.get(url, params={"limit": 30}, timeout=12.0)
     except Exception as exc:
         raise RuntimeError(
-            "برقراری ارتباط با سرور پیام‌رسان بله ناموفق بود. لطفاً صحت BALE_BOT_TOKEN را بررسی کنید."
+            f"اتصال سرور به tapi.bale.ai برقرار نشد ({type(exc).__name__}). لطفاً چند لحظه بعد دوباره تلاش کنید."
         ) from exc
 
-    if not isinstance(payload, dict) or not payload.get("ok"):
+    payload: dict = {}
+    try:
+        parsed = resp.json()
+        if isinstance(parsed, dict):
+            payload = parsed
+    except Exception:
+        payload = {}
+
+    desc = str(payload.get("description") or "").strip()
+    if resp.status_code in (401, 404) or "unauthorized" in desc.lower():
         raise RuntimeError(
-            "توکن بازوی بله معتبر نیست یا توسط سرور بله رد شد. لطفاً توکن @botfather را بررسی کنید."
+            "توکن بازوی بله (BALE_BOT_TOKEN) توسط سرور بله تایید نشد (خطای ۴۰۱). لطفاً توکن دقیق دریافتی از @botfather را بدون فاصله یا کاراکتر اضافه در رانفلر بررسی کنید."
+        )
+    if resp.status_code == 409:
+        raise RuntimeError(
+            "روی این بازو وب‌هوک فعال است و اجازه خواندن پیام‌ها را نمی‌دهد (خطای ۴۰۹). لطفاً یک بازوی جدید در @botfather بسازید."
+        )
+    if resp.status_code != 200 or not payload.get("ok"):
+        raise RuntimeError(
+            f"سرور بله پاسخ معتبری برنگرداند (کد {resp.status_code}{f' - {desc}' if desc else ''})."
         )
 
     chats_by_id: dict[str, dict] = {}

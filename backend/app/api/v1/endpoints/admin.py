@@ -27,7 +27,7 @@ from app.services.audit import log_audit_event
 from app.services.notifications import (
     create_notification,
     fetch_bale_recent_chats,
-    send_bale_message_safe,
+    send_bale_message_with_error,
     send_email_safe,
 )
 
@@ -112,10 +112,14 @@ def admin_discover_bale_chats(
     rate_limiter.check(f"bale_chats:admin:{admin_user.id}", max_requests=15, window_seconds=60)
     try:
         chats = fetch_bale_recent_chats()
-    except ValueError as exc:
+    except (ValueError, RuntimeError) as exc:
+        # بازگشت کد 400 (نه 502) تا پراکسی/اینگرس رانفلر بدنه پیام فارسی خطا را جایگزین نکند
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"خطای غیرمنتظره هنگام بررسی چت‌های بله ({type(exc).__name__}).",
+        ) from exc
     return {"chats": chats}
 
 
@@ -150,16 +154,21 @@ def admin_send_bale_test(
     )
     sent = 0
     failed = 0
+    last_err: str | None = None
     for cid in targets:
-        if send_bale_message_safe(cid, test_text):
+        ok, err_msg = send_bale_message_with_error(cid, test_text)
+        if ok:
             sent += 1
         else:
             failed += 1
+            if err_msg:
+                last_err = err_msg
 
     if sent == 0:
         raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="ارسال پیام تست به بله ناموفق بود. مطمئن شوید قبلاً به بات /start زده‌اید یا بات عضو گروه است و شناسه چت صحیح می‌باشد.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=last_err
+            or "ارسال پیام تست به بله ناموفق بود. مطمئن شوید قبلاً به بات /start زده‌اید یا بات عضو گروه است و شناسه چت صحیح می‌باشد.",
         )
 
     return {
